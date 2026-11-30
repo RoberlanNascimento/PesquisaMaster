@@ -13,13 +13,13 @@ const GUIDED_FLOW_STEPS: readonly {
   readonly label: string;
   readonly tab: ActiveTab;
 }[] = [
-  { step: "1", label: "Território & Eleitorado", tab: "geo-electorate-tse" },
-  { step: "2", label: "Formulários & Perguntas", tab: "questionnaires" },
-  { step: "3", label: "Amostragem & Cotas", tab: "sampling" },
-  { step: "4", label: "Pesquisas & Cenários", tab: "surveys" },
-  { step: "5", label: "Distribuição & Campo", tab: "distribution" },
-  { step: "6", label: "Tabulação & Relatórios", tab: "tabulation" },
-];
+    { step: "1", label: "Território & Eleitorado", tab: "geo-electorate-tse" },
+    { step: "2", label: "Formulários & Perguntas", tab: "questionnaires" },
+    { step: "3", label: "Amostragem & Cotas", tab: "sampling" },
+    { step: "4", label: "Pesquisas & Cenários", tab: "surveys" },
+    { step: "5", label: "Distribuição & Campo", tab: "distribution" },
+    { step: "6", label: "Tabulação & Relatórios", tab: "tabulation" },
+  ];
 
 const NOCTURNE_CHART_PALETTE: readonly string[] = [
   colors.primaryContainer,
@@ -53,7 +53,7 @@ export function Dashboard(): React.JSX.Element {
       .then((d) => {
         if (d) setDbStats(d);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const dbSurveysCatalog: OverviewSurveyDataset[] = useMemo(() => {
@@ -63,6 +63,7 @@ export function Dashboard(): React.JSX.Element {
     const relatoriosAll = Array.isArray(dbStats.relatorios) ? dbStats.relatorios : [];
     const perguntasAll = Array.isArray(dbStats.perguntas) ? dbStats.perguntas : [];
 
+    const PASTEL_REJECTION = colors.errorPastel;
 
     const parseCrosstabRows = (items: any[]): any[] =>
       items.map((item: any, idx: number) => {
@@ -147,7 +148,7 @@ export function Dashboard(): React.JSX.Element {
           : Array.isArray(crosstab.rejeicao)
             ? parseCrosstabRows(crosstab.rejeicao)
             : [];
-      const rejectionPoints = toPoints(rejRows, `P${p.id_pesquisa}-REJ`);
+      const rejectionPoints = toPoints(rejRows, `P${p.id_pesquisa}-REJ`, PASTEL_REJECTION);
       const sampleCount = stimulatedPoints.reduce((acc, pt) => acc + pt.quantity, 0);
 
       const pergsPesq = perguntasAll.filter((pg: any) => pg.id_pesquisa === p.id_pesquisa);
