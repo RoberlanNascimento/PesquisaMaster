@@ -6,7 +6,7 @@ import { WorkspaceTabResolver } from "./components/layout/WorkspaceTabResolver";
 import { RbacProvider } from "./components/security/RbacGuard";
 import { LoginFeature } from "./features/auth/LoginFeature";
 import { NOCTURNE_TOKENS } from "./lib/designTokens";
-import { queryClient, useUiSessionStore } from "./lib/store";
+import { queryClient, SESSION_IDLE_TIMEOUT_MS, useUiSessionStore } from "./lib/store";
 import { PATH_TO_TAB, TAB_METADATA } from "./lib/appRoutes";
 
 function MainWorkspace(): React.JSX.Element {
@@ -45,9 +45,52 @@ function MainWorkspace(): React.JSX.Element {
       if (tab) setActiveTab(tab);
     };
 
+    const handleSessionExpired = (): void => {
+      useUiSessionStore.getState().logout();
+    };
+
     window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
+    window.addEventListener("pm:session-expired", handleSessionExpired);
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+      window.removeEventListener("pm:session-expired", handleSessionExpired);
+    };
   }, [setActiveTab]);
+
+  useEffect(() => {
+    if (!isAuthenticated || typeof window === "undefined") return;
+
+    let lastWrite = Date.now();
+    localStorage.setItem("pm_last_activity", String(lastWrite));
+
+    const recordActivity = (): void => {
+      const now = Date.now();
+      if (now - lastWrite >= 15_000) {
+        lastWrite = now;
+        localStorage.setItem("pm_last_activity", String(now));
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = ["mousemove", "keydown", "click", "scroll", "touchstart"];
+    for (const ev of events) {
+      window.addEventListener(ev, recordActivity, { passive: true });
+    }
+
+    const intervalId = window.setInterval(() => {
+      const raw = localStorage.getItem("pm_last_activity");
+      const last = raw ? Number(raw) : Date.now();
+      if (Number.isFinite(last) && Date.now() - last > SESSION_IDLE_TIMEOUT_MS) {
+        useUiSessionStore.getState().logout();
+      }
+    }, 60_000);
+
+    return () => {
+      for (const ev of events) {
+        window.removeEventListener(ev, recordActivity);
+      }
+      window.clearInterval(intervalId);
+    };
+  }, [isAuthenticated]);
 
   if (!isAuthenticated) {
     return <LoginFeature />;

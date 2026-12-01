@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { NOCTURNE_TOKENS } from "../../lib/designTokens";
+import { useUiSessionStore } from "../../lib/store";
 
 const { colors } = NOCTURNE_TOKENS;
 const PALETTE = [
@@ -120,6 +121,7 @@ function isNonCandidateOption(name: string): boolean {
 }
 
 export function ClientPresentationReportFeature(): React.JSX.Element {
+  const currentUser = useUiSessionStore((s) => s.currentUser);
   const [pesquisas, setPesquisas] = useState<any[]>([]);
   const [candidatosDb, setCandidatosDb] = useState<any[]>([]);
   const [perguntasCatalogo, setPerguntasCatalogo] = useState<any[]>([]);
@@ -136,11 +138,9 @@ export function ClientPresentationReportFeature(): React.JSX.Element {
   });
 
   const [selectedSurveyId, setSelectedSurveyId] = useState<string>("");
-  const [clientName, setClientName] = useState("Apresentação Executiva — Cliente");
-  const [subtitleText, setSubtitleText] = useState("Estudo Quantitativo de Opinião Pública e Intenção de Voto");
-  const [executiveNotes, setExecutiveNotes] = useState(
-    "Os resultados apresentados refletem exatamente os registros consolidados no banco de dados oficial."
-  );
+  const [clientName, setClientName] = useState(currentUser?.tenantName || "");
+  const [subtitleText, setSubtitleText] = useState("");
+  const [executiveNotes, setExecutiveNotes] = useState("");
   const [includeFicha, setIncludeFicha] = useState(true);
   const [includeDimensoes, setIncludeDimensoes] = useState(true);
   const [includeCitacoes, setIncludeCitacoes] = useState(true);
@@ -156,7 +156,10 @@ export function ClientPresentationReportFeature(): React.JSX.Element {
       fetch("http://127.0.0.1:8000/api/v1/questionarios-db/candidatos", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : []))
         .catch(() => []),
-    ]).then(([stats, cands]) => {
+      fetch("http://127.0.0.1:8000/api/v1/pesquisas-tabelas/organizacoes", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : []))
+        .catch(() => []),
+    ]).then(([stats, cands, orgs]) => {
       const pesqs = Array.isArray(stats?.pesquisas) ? stats.pesquisas : [];
       setPesquisas(pesqs);
       if (Array.isArray(stats?.perguntas)) {
@@ -164,12 +167,22 @@ export function ClientPresentationReportFeature(): React.JSX.Element {
       }
       if (pesqs.length > 0) {
         setSelectedSurveyId(String(pesqs[0].id_pesquisa));
+        if (pesqs[0].nome) {
+          setSubtitleText((prev) => prev || String(pesqs[0].nome));
+        }
       }
       if (Array.isArray(cands)) {
         setCandidatosDb(cands);
       }
+      if (Array.isArray(orgs) && orgs.length > 0) {
+        const matchedOrg =
+          orgs.find((o: any) => String(o.id_organizacao) === String(currentUser?.tenantId)) ?? orgs[0];
+        if (matchedOrg) {
+          setClientName(String(matchedOrg.nome_fantasia || matchedOrg.razao_social || ""));
+        }
+      }
     });
-  }, []);
+  }, [currentUser?.tenantId]);
 
   useEffect(() => {
     if (!selectedSurveyId) {
@@ -384,13 +397,12 @@ export function ClientPresentationReportFeature(): React.JSX.Element {
         });
       }
     } else {
-      // Sem perguntas vinculadas diretamente: usa o texto real das perguntas do banco (mesma lógica do Dashboard)
+      // Sem perguntas vinculadas diretamente: usa estritamente as perguntas desta pesquisa no banco (nunca de outras pesquisas)
       const pergsPesq = perguntasCatalogo.filter(
         (pg: any) => String(pg.id_pesquisa) === String(selectedSurvey.id_pesquisa)
       );
-      const pergsPool = pergsPesq.length > 0 ? pergsPesq : perguntasCatalogo;
       const findQuestion = (regex: RegExp): string | undefined =>
-        pergsPool.find((pg: any) => regex.test(String(pg.enunciado ?? "")))?.enunciado;
+        pergsPesq.find((pg: any) => regex.test(String(pg.enunciado ?? "")))?.enunciado;
 
       const stimulatedTitle =
         findQuestion(/disco|em qual destes candidatos/i) ??

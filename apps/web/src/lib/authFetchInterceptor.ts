@@ -53,6 +53,17 @@ export function installAuthFetchInterceptor(): void {
     return originalFetch(input, {
       ...init,
       headers: mergedHeaders,
+    }).then((response) => {
+      if (
+        response.status === 401 &&
+        !url.includes("/auth/login") &&
+        !url.includes("/auth/logout")
+      ) {
+        window.localStorage.removeItem("pm_auth_token");
+        window.localStorage.removeItem("pm_auth_user");
+        window.dispatchEvent(new CustomEvent("pm:session-expired"));
+      }
+      return response;
     });
   };
 }
