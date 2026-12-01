@@ -27,6 +27,7 @@ from src.modules.pesquisas.tenant_context import (
     TenantContext,
     get_current_user,
     get_tenant_context,
+    require_roles,
 )
 
 router = APIRouter(
@@ -138,6 +139,16 @@ async def update_pesquisa(
     id_pesquisa: int, payload: PesquisaUpdate, session: DbSessionDep, tenant: TenantDep
 ) -> PesquisaDbModel:
     repo = PesquisasRepository(session)
+    existing = await repo.get_by_id(id_pesquisa, tenant_id=tenant.tenant_id)
+    if not existing:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Pesquisa não encontrada."
+        )
+    if existing.is_bloqueada:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Pesquisa bloqueada/lacrada não pode ser alterada.",
+        )
     item = await repo.update(id_pesquisa, payload, tenant_id=tenant.tenant_id)
     if not item:
         raise HTTPException(
@@ -150,6 +161,7 @@ async def update_pesquisa(
     "/{id_pesquisa}/bloqueio",
     response_model=PesquisaOut,
     summary="Altera status de bloqueio da pesquisa",
+    dependencies=[Depends(require_roles("admin", "estatistico", "statistician", "coordenador"))],
 )
 async def toggle_bloqueio(
     id_pesquisa: int,

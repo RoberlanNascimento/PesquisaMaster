@@ -3,14 +3,13 @@
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db_session
 from src.modules.pesquisas.auth_router import (
     CurrentUser,
-    decode_access_token,
     get_current_user,
 )
 
@@ -19,41 +18,42 @@ from src.modules.pesquisas.auth_router import (
 class TenantContext:
     """Contexto multi-tenant resolvido para a requisição atual."""
 
-    tenant_id: int = 1
+    tenant_id: int
     user_id: int | None = None
-    authenticated: bool = False
+    cargo: str = ""
+    authenticated: bool = True
 
 
-async def get_tenant_context(request: Request) -> TenantContext:
-    """Extrai tenant_id e user_id do Bearer JWT quando presente; fallback seguro para tenant 1."""
-    auth_header = request.headers.get("authorization", "")
-    if not auth_header.startswith("Bearer "):
-        return TenantContext(tenant_id=1, user_id=None, authenticated=False)
+async def get_tenant_context(
+    current_user: CurrentUser = Depends(get_current_user),
+) -> TenantContext:
+    """Extrai tenant_id e user_id estritamente do usuário autenticado via JWT Bearer (sem fallback)."""
+    return TenantContext(
+        tenant_id=int(current_user.tenant_id),
+        user_id=int(current_user.id_usuario),
+        cargo=str(getattr(current_user, "cargo", "") or "").lower(),
+        authenticated=True,
+    )
 
-    token = auth_header.removeprefix("Bearer ").strip()
-    if not token:
-        return TenantContext(tenant_id=1, user_id=None, authenticated=False)
 
-    try:
-        claims = decode_access_token(token)
-    except Exception:
-        return TenantContext(tenant_id=1, user_id=None, authenticated=False)
+def require_roles(*allowed_roles: str):
+    """Dependência RBAC para restringir rotas a cargos/perfis autorizados."""
+    normalized = {r.strip().lower() for r in allowed_roles if r.strip()}
 
-    if claims.get("type") == "refresh":
-        return TenantContext(tenant_id=1, user_id=None, authenticated=False)
+    async def _guard(current_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+        cargo = str(getattr(current_user, "cargo", "") or "").strip().lower()
+        email = str(getattr(current_user, "email", "") or "").strip().lower()
+        # Master / superadmin sempre autorizados
+        if cargo in {"master", "superadmin", "admin", "administrador"} or "master" in email:
+            return current_user
+        if cargo not in normalized:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Permissão insuficiente para executar esta operação.",
+            )
+        return current_user
 
-    raw_tenant = claims.get("tenant_id") or claims.get("id_organizacao") or 1
-    raw_user = claims.get("id_usuario") or claims.get("sub")
-    try:
-        tenant_id = int(raw_tenant)
-    except (TypeError, ValueError):
-        tenant_id = 1
-    try:
-        user_id = int(raw_user) if raw_user is not None else None
-    except (TypeError, ValueError):
-        user_id = None
-
-    return TenantContext(tenant_id=tenant_id, user_id=user_id, authenticated=True)
+    return _guard
 
 
 async def get_tenant_db_session(
@@ -78,5 +78,6 @@ __all__ = [
     "get_current_user",
     "get_tenant_context",
     "get_tenant_db_session",
+    "require_roles",
 ]
 

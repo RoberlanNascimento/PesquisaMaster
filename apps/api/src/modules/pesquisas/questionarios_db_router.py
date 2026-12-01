@@ -1344,7 +1344,7 @@ async def create_entrevista(
                 VALUES (
                     :id_questionario, :id_pesquisa, :id_pessoa, :id_pesquisador,
                     :latitude_coleta, :longitude_coleta,
-                    1.000000, 'aprovada', :id_org
+                    1.000000, 'pendente', :id_org
                 )
                 RETURNING id_questionario_pessoa
                 """
@@ -1456,7 +1456,34 @@ async def create_entrevista(
 async def delete_questionario_pergunta(
     id_qp: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> None:
+    check = (
+        await session.execute(
+            text(
+                """
+                SELECT qp.id_questionario_pergunta, p.is_bloqueada,
+                       (SELECT COUNT(*) FROM public.campo_questionarios_pessoas cqp
+                        WHERE cqp.id_questionario = qp.id_questionario) AS total_entrevistas
+                FROM public.form_questionario_perguntas qp
+                JOIN public.form_questionarios q ON q.id_questionario = qp.id_questionario
+                JOIN public.pesq_pesquisas p ON p.id_pesquisa = q.id_pesquisa
+                WHERE qp.id_questionario_pergunta = :id AND p.id_organizacao = :tid
+                """
+            ),
+            {"id": id_qp, "tid": tenant.tenant_id},
+        )
+    ).mappings().first()
+    if not check:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Vínculo de pergunta não encontrado nesta organização.",
+        )
+    if check["is_bloqueada"] or int(check["total_entrevistas"] or 0) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Não é permitido remover perguntas de um questionário bloqueado ou que já possui entrevistas coletadas.",
+        )
     await session.execute(
         text("DELETE FROM public.form_questionario_perguntas WHERE id_questionario_pergunta = :id"),
         {"id": id_qp},

@@ -526,6 +526,7 @@ async def create_transferencia(
 @campo_operacoes_router.get("/reatribuicoes")
 async def list_reatribuicoes(
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> list[dict[str, Any]]:
     result = await session.execute(
         text(
@@ -537,10 +538,12 @@ async def list_reatribuicoes(
             FROM campo_historico_reatribuicao_questionarios h
             LEFT JOIN campo_profissionais pa ON pa.id_profissional = h.id_pesquisador_anterior
             LEFT JOIN campo_profissionais pn ON pn.id_profissional = h.id_pesquisador_novo
+            WHERE h.id_organizacao = :tid
             ORDER BY h.id_historico_reatribuicao DESC
             LIMIT 200
             """
-        )
+        ),
+        {"tid": tenant.tenant_id},
     )
     return [dict(r) for r in result.mappings().all()]
 
@@ -549,7 +552,32 @@ async def list_reatribuicoes(
 async def create_reatribuicao(
     payload: ReatribuicaoCreateSchema,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
+    params = payload.model_dump()
+    params["id_organizacao"] = tenant.tenant_id
+    if not params.get("id_usuario_autorizador") and tenant.user_id:
+        params["id_usuario_autorizador"] = tenant.user_id
+
+    if payload.id_questionario_pessoa is not None:
+        updated = await session.execute(
+            text(
+                "UPDATE campo_questionarios_pessoas SET id_pesquisador = :novo "
+                "WHERE id_questionario_pessoa = :id_qp AND id_organizacao = :tid "
+                "RETURNING id_questionario_pessoa"
+            ),
+            {
+                "novo": payload.id_pesquisador_novo,
+                "id_qp": payload.id_questionario_pessoa,
+                "tid": tenant.tenant_id,
+            },
+        )
+        if not updated.first():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Entrevista não encontrada nesta organização.",
+            )
+
     result = await session.execute(
         text(
             """
@@ -563,15 +591,8 @@ async def create_reatribuicao(
             RETURNING id_historico_reatribuicao, id_questionario_pessoa, id_pesquisador_anterior, id_pesquisador_novo, motivo, data_reatribuicao
             """
         ),
-        payload.model_dump(),
+        params,
     )
-    if payload.id_questionario_pessoa is not None:
-        await session.execute(
-            text(
-                "UPDATE campo_questionarios_pessoas SET id_pesquisador = :novo WHERE id_questionario_pessoa = :id_qp"
-            ),
-            {"novo": payload.id_pesquisador_novo, "id_qp": payload.id_questionario_pessoa},
-        )
     await session.commit()
     row = result.mappings().first()
     return dict(row) if row else {}
@@ -623,6 +644,32 @@ async def update_sessao_auditoria(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="status_auditoria inválido. Use aprovada, reprovada, pendente ou expurgada.",
         )
+
+    prev = (
+        await session.execute(
+            text(
+                """
+                SELECT cqp.status_auditoria, cqp.id_pesquisa, p.id_amostra, pe.sexo
+                FROM campo_questionarios_pessoas cqp
+                JOIN pesq_pesquisas p ON p.id_pesquisa = cqp.id_pesquisa
+                LEFT JOIN campo_pessoas pe ON pe.id_pessoa = cqp.id_pessoa
+                WHERE cqp.id_questionario_pessoa = :id_qp AND cqp.id_organizacao = :tid
+                """
+            ),
+            {"id_qp": id_questionario_pessoa, "tid": tenant.tenant_id},
+        )
+    ).mappings().first()
+    if not prev:
+        raise HTTPException(status_code=404, detail="Sessão de entrevista não encontrada.")
+
+    status_anterior = str(prev["status_auditoria"] or "").strip().lower()
+    rejected_set = {"reprovada", "expurgada", "descartada"}
+    delta = 0
+    if status_anterior not in rejected_set and novo_status in rejected_set:
+        delta = -1
+    elif status_anterior in rejected_set and novo_status not in rejected_set:
+        delta = 1
+
     result = await session.execute(
         text(
             """
@@ -639,6 +686,27 @@ async def update_sessao_auditoria(
             "tid": tenant.tenant_id,
         },
     )
+    if delta != 0 and prev["id_amostra"]:
+        sexo_cat = "Feminino" if str(prev["sexo"] or "").upper().startswith("F") else "Masculino"
+        await session.execute(
+            text(
+                """
+                UPDATE pesq_amostras_cotas c
+                SET quantidade_coletada = GREATEST(COALESCE(c.quantidade_coletada, 0) + :delta, 0)
+                FROM pesq_amostras_dimensao d
+                WHERE c.id_amostra_dimensao = d.id_amostra_dimensao
+                  AND d.id_amostra = :id_amostra
+                  AND c.id_organizacao = :tid
+                  AND LOWER(c.categoria) = LOWER(:cat)
+                """
+            ),
+            {
+                "delta": delta,
+                "id_amostra": prev["id_amostra"],
+                "tid": tenant.tenant_id,
+                "cat": sexo_cat,
+            },
+        )
     await session.commit()
     row = result.mappings().first()
     if not row:

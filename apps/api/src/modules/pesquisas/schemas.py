@@ -3,7 +3,7 @@
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class MunicipioOut(BaseModel):
@@ -76,6 +76,12 @@ class PesquisaCreate(BaseModel):
     id_usuario_criador: int | None = None
     status: str = "processando"
 
+    @model_validator(mode="after")
+    def _validate_dates(self) -> "PesquisaCreate":
+        if self.data_fim < self.data_inicio:
+            raise ValueError("data_fim não pode ser anterior a data_inicio.")
+        return self
+
 
 class PesquisaUpdate(BaseModel):
     nome: str | None = None
@@ -86,6 +92,12 @@ class PesquisaUpdate(BaseModel):
     id_amostra: int | None = None
     id_profissional: int | None = None
     status: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_dates(self) -> "PesquisaUpdate":
+        if self.data_inicio and self.data_fim and self.data_fim < self.data_inicio:
+            raise ValueError("data_fim não pode ser anterior a data_inicio.")
+        return self
 
 
 class DbHealthOut(BaseModel):

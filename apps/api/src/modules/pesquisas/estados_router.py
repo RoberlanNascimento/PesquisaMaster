@@ -8,8 +8,13 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db_session
+from src.modules.pesquisas.tenant_context import get_current_user
 
-estados_router = APIRouter(prefix="/estados", tags=["Estados do Brasil (PostgreSQL)"])
+estados_router = APIRouter(
+    prefix="/estados",
+    tags=["Estados do Brasil (PostgreSQL)"],
+    dependencies=[Depends(get_current_user)],
+)
 DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]
 
 

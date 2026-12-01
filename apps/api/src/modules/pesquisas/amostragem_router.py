@@ -271,8 +271,10 @@ async def create_amostra(
         )
         bairros_list = [dict(r) for r in bairro_res.mappings().all()]
         if not bairros_list:
-            any_b = await session.execute(text("SELECT id_bairro, nome_bairro, 1 AS peso FROM geo_bairros_ibge ORDER BY id_bairro ASC LIMIT 1"))
-            bairros_list = [dict(r) for r in any_b.mappings().all()] or [{"id_bairro": 1, "nome_bairro": "Geral", "peso": 1}]
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Nenhum bairro ativo encontrado para o município selecionado. Cadastre ao menos um bairro antes de gerar cotas automáticas.",
+            )
 
         pesos_bairros = [float(b["peso"]) for b in bairros_list]
 
@@ -293,11 +295,12 @@ async def create_amostra(
             )
             id_dim = dim_res.scalar_one()
             allocs_cat = _hare_niemeyer(final_n, [c[1] for c in cats])
-            for (cat_name, pct), qtd_cat in zip(cats, allocs_cat):
+            for (cat_name, _pct_cat), qtd_cat in zip(cats, allocs_cat):
                 allocs_bairro = _hare_niemeyer(qtd_cat, pesos_bairros)
                 for b, qtd_b in zip(bairros_list, allocs_bairro):
                     if qtd_b <= 0:
                         continue
+                    pct_cell = round((qtd_b / final_n) * 100.0, 2) if final_n > 0 else 0.0
                     await session.execute(
                         text(
                             """
@@ -305,7 +308,7 @@ async def create_amostra(
                             VALUES (:id_dim, :id_bairro, :cat, :pct, :qtd, 0, :tid)
                             """
                         ),
-                        {"id_dim": id_dim, "id_bairro": b["id_bairro"], "cat": cat_name, "pct": pct, "qtd": qtd_b, "tid": tid},
+                        {"id_dim": id_dim, "id_bairro": b["id_bairro"], "cat": cat_name, "pct": pct_cell, "qtd": qtd_b, "tid": tid},
                     )
 
     await session.commit()
@@ -316,6 +319,7 @@ async def create_amostra(
 async def get_amostra_detalhes(
     id_amostra: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
     am = await session.execute(
         text(
@@ -324,10 +328,10 @@ async def get_amostra_detalhes(
             FROM pesq_amostras a
             LEFT JOIN geo_municipios m ON m.id_municipio = a.id_municipio
             LEFT JOIN geo_estados e ON e.id_estado = m.id_estado
-            WHERE a.id_amostra = :id_amostra
+            WHERE a.id_amostra = :id_amostra AND a.id_organizacao = :tid
             """
         ),
-        {"id_amostra": id_amostra},
+        {"id_amostra": id_amostra, "tid": tenant.tenant_id},
     )
     amostra = am.mappings().first()
     if not amostra:
@@ -343,11 +347,11 @@ async def get_amostra_detalhes(
             FROM pesq_amostras_cotas c
             JOIN pesq_amostras_dimensao d ON d.id_amostra_dimensao = c.id_amostra_dimensao
             LEFT JOIN geo_bairros_ibge b ON b.id_bairro = c.id_bairro
-            WHERE d.id_amostra = :id_amostra
+            WHERE d.id_amostra = :id_amostra AND c.id_organizacao = :tid
             ORDER BY d.ordem_exibicao ASC, c.id_cota ASC
             """
         ),
-        {"id_amostra": id_amostra},
+        {"id_amostra": id_amostra, "tid": tenant.tenant_id},
     )
     return {
         "amostra": dict(amostra),
@@ -424,17 +428,23 @@ async def update_cota(
     id_cota: int,
     payload: CotaUpdateSchema,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
+    if not (0.0 <= float(payload.percentual_meta) <= 100.0) or int(payload.quantidade_meta) < 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="percentual_meta deve estar entre 0 e 100 e quantidade_meta deve ser >= 0.",
+        )
     res = await session.execute(
         text(
             """
             UPDATE pesq_amostras_cotas
             SET percentual_meta = :pct, quantidade_meta = :qtd
-            WHERE id_cota = :id_cota
+            WHERE id_cota = :id_cota AND id_organizacao = :tid
             RETURNING id_cota, percentual_meta, quantidade_meta
             """
         ),
-        {"id_cota": id_cota, "pct": payload.percentual_meta, "qtd": payload.quantidade_meta},
+        {"id_cota": id_cota, "pct": payload.percentual_meta, "qtd": payload.quantidade_meta, "tid": tenant.tenant_id},
     )
     await session.commit()
     row = res.mappings().first()
@@ -447,8 +457,14 @@ async def update_cota(
 async def delete_cota(
     id_cota: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> None:
-    await session.execute(text("DELETE FROM pesq_amostras_cotas WHERE id_cota = :id_cota"), {"id_cota": id_cota})
+    res = await session.execute(
+        text("DELETE FROM pesq_amostras_cotas WHERE id_cota = :id_cota AND id_organizacao = :tid RETURNING id_cota"),
+        {"id_cota": id_cota, "tid": tenant.tenant_id},
+    )
+    if not res.first():
+        raise HTTPException(status_code=404, detail="Cota não encontrada.")
     await session.commit()
 
 
@@ -457,6 +473,7 @@ async def update_amostra(
     id_amostra: int,
     payload: AmostraCreateSchema,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
     z_calc, calc_n = _calc_sample_size(
         payload.populacao_universo,
@@ -481,12 +498,13 @@ async def update_amostra(
                 tamanho_amostral = :tamanho_amostral,
                 metodo_alocacao = :metodo_alocacao,
                 id_eleitorado_tse = :id_eleitorado_tse
-            WHERE id_amostra = :id_amostra
+            WHERE id_amostra = :id_amostra AND id_organizacao = :tid
             RETURNING id_amostra, id_municipio, descricao, tamanho_amostral, metodo_alocacao
             """
         ),
         {
             "id_amostra": id_amostra,
+            "tid": tenant.tenant_id,
             "id_municipio": payload.id_municipio,
             "descricao": payload.descricao,
             "nivel_confianca": payload.nivel_confianca,
@@ -510,10 +528,11 @@ async def update_amostra(
 async def delete_amostra(
     id_amostra: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> None:
     linked = await session.execute(
-        text("SELECT COUNT(*) FROM pesq_pesquisas WHERE id_amostra = :id_amostra"),
-        {"id_amostra": id_amostra},
+        text("SELECT COUNT(*) FROM pesq_pesquisas WHERE id_amostra = :id_amostra AND id_organizacao = :tid"),
+        {"id_amostra": id_amostra, "tid": tenant.tenant_id},
     )
     if (linked.scalar_one() or 0) > 0:
         raise HTTPException(
@@ -524,21 +543,23 @@ async def delete_amostra(
         text(
             """
             DELETE FROM pesq_amostras_cotas
-            WHERE id_amostra_dimensao IN (
-                SELECT id_amostra_dimensao FROM pesq_amostras_dimensao WHERE id_amostra = :id_amostra
+            WHERE id_organizacao = :tid AND id_amostra_dimensao IN (
+                SELECT id_amostra_dimensao FROM pesq_amostras_dimensao WHERE id_amostra = :id_amostra AND id_organizacao = :tid
             )
             """
         ),
-        {"id_amostra": id_amostra},
+        {"id_amostra": id_amostra, "tid": tenant.tenant_id},
     )
     await session.execute(
-        text("DELETE FROM pesq_amostras_dimensao WHERE id_amostra = :id_amostra"),
-        {"id_amostra": id_amostra},
+        text("DELETE FROM pesq_amostras_dimensao WHERE id_amostra = :id_amostra AND id_organizacao = :tid"),
+        {"id_amostra": id_amostra, "tid": tenant.tenant_id},
     )
-    await session.execute(
-        text("DELETE FROM pesq_amostras WHERE id_amostra = :id_amostra"),
-        {"id_amostra": id_amostra},
+    res = await session.execute(
+        text("DELETE FROM pesq_amostras WHERE id_amostra = :id_amostra AND id_organizacao = :tid RETURNING id_amostra"),
+        {"id_amostra": id_amostra, "tid": tenant.tenant_id},
     )
+    if not res.first():
+        raise HTTPException(status_code=404, detail="Amostra não encontrada.")
     await session.commit()
 
 
