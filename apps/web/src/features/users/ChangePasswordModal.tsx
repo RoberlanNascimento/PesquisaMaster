@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { NOCTURNE_TOKENS } from "../../lib/designTokens";
 
 interface ChangePasswordModalProps {
@@ -20,6 +20,12 @@ export function ChangePasswordModal({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!error) return;
+    const t = window.setTimeout(() => setError(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [error]);
 
   if (!isOpen) return null;
 

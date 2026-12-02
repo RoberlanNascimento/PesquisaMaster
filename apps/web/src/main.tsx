@@ -26,6 +26,19 @@ if (
 
 installAuthFetchInterceptor();
 
+if (
+  typeof window !== "undefined" &&
+  typeof navigator !== "undefined" &&
+  !navigator.userAgent.includes("jsdom") &&
+  "serviceWorker" in navigator
+) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      // Best-effort Service Worker registration
+    });
+  });
+}
+
 if (typeof window !== "undefined" && typeof window.fetch === "function") {
   const prevFetch = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {

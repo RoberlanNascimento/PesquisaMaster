@@ -3,18 +3,21 @@
 import asyncio
 import base64
 import hashlib
+import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.config import get_settings
 from src.core.database import get_db_session
 from src.modules.pesquisas.tenant_context import (
     TenantContext,
     get_current_user,
     get_tenant_context,
+    require_roles,
 )
 from src.services.gcs import get_gcs_service
 
@@ -41,20 +44,29 @@ def _format_logo_display_url(id_organizacao: int, raw_url: str | None) -> str | 
         return cleaned
     if "storage.googleapis.com" in cleaned.lower():
         ver = hashlib.md5(cleaned.encode("utf-8")).hexdigest()[:8]
-        return f"http://127.0.0.1:8000/api/v1/pesquisas-tabelas/organizacoes/{id_organizacao}/logomarca/view?v={ver}"
+        base = get_settings().PUBLIC_API_URL.rstrip("/")
+        return f"{base}/api/v1/pesquisas-tabelas/organizacoes/{id_organizacao}/logomarca/view?v={ver}"
     return cleaned
 
 
 class OrganizacaoPayload(BaseModel):
     razao_social: str = Field(..., min_length=2, max_length=200)
     nome_fantasia: str = Field(..., min_length=2, max_length=150)
-    cnpj: str = Field(..., min_length=11, max_length=20)
+    cnpj: str = Field(..., min_length=14, max_length=20)
     slug_subdominio: str = Field(default="matriz", min_length=2, max_length=60)
     plano_assinatura: str = Field(default="enterprise")
     status_assinatura: str = Field(default="ativa")
     limite_pesquisas_ativas: int = Field(default=10, ge=1)
     limite_entrevistas_mes: int = Field(default=10000, ge=100)
     logomarca: str | None = Field(default=None)
+
+    @field_validator("cnpj")
+    @classmethod
+    def validate_cnpj(cls, v: str) -> str:
+        digits = re.sub(r"\D", "", v or "")
+        if len(digits) != 14:
+            raise ValueError("CNPJ inválido: informe exatamente 14 dígitos.")
+        return v.strip()
 
 
 @organizacoes_router.get(
@@ -178,7 +190,12 @@ async def list_organizacoes(session: DbSessionDep, tenant: TenantDep) -> list[di
     return rows
 
 
-@organizacoes_router.post("", status_code=status.HTTP_201_CREATED, dependencies=_AUTH_DEPS, summary="Cria nova organização")
+@organizacoes_router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_roles("master"))],
+    summary="Cria nova organização (restrito a Master)",
+)
 async def create_organizacao(payload: OrganizacaoPayload, session: DbSessionDep) -> dict:
     res = await session.execute(
         text("""
@@ -347,5 +364,55 @@ async def upload_organizacao_logomarca(
         "id_organizacao": id_organizacao,
         "logomarca": _format_logo_display_url(id_organizacao, logo_url),
         "storage": storage_mode,
+    }
+
+
+@organizacoes_router.post(
+    "/lgpd/anonimizar",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_roles("master", "administrador"))],
+    summary="Anonimiza dados pessoais (PII) dos entrevistados da organização conforme LGPD",
+)
+async def anonimizar_pii_lgpd(
+    session: DbSessionDep,
+    tenant: TenantDep,
+) -> dict:
+    cols_res = await session.execute(
+        text(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'campo_pessoas'
+            """
+        )
+    )
+    existing_cols = {r[0] for r in cols_res.fetchall()}
+
+    set_clauses: list[str] = []
+    for name_col in ("nome", "nome_entrevistado"):
+        if name_col in existing_cols:
+            set_clauses.append(f"{name_col} = 'ANONIMIZADO-LGPD'")
+    for null_col in ("telefone", "celular", "email", "cpf", "rg", "endereco"):
+        if null_col in existing_cols:
+            set_clauses.append(f"{null_col} = NULL")
+
+    if not set_clauses:
+        return {"anonimizados": 0, "id_organizacao": tenant.tenant_id}
+
+    res = await session.execute(
+        text(
+            f"""
+            UPDATE public.campo_pessoas
+            SET {", ".join(set_clauses)}
+            WHERE id_organizacao = :tid
+            """
+        ),
+        {"tid": tenant.tenant_id},
+    )
+    await session.commit()
+    return {
+        "anonimizados": int(res.rowcount or 0),
+        "id_organizacao": tenant.tenant_id,
     }
 

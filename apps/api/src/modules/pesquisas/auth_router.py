@@ -168,12 +168,13 @@ async def login(
         timedelta(days=7),
     )
 
+    settings = get_settings()
     response.set_cookie(
         key="pm_refresh_token",
         value=refresh_token,
         httponly=True,
         samesite="lax",
-        secure=False,
+        secure=(settings.ENV == "production"),
         max_age=7 * 24 * 3600,
         path="/",
     )
@@ -225,6 +226,79 @@ async def get_me(request: Request) -> dict:
         "role": claims.get("cargo"),
         "nome_organizacao": claims.get("nome_organizacao"),
         "plano_assinatura": claims.get("plano"),
+    }
+
+
+@auth_router.post("/refresh", summary="Renova o access_token usando o cookie HttpOnly pm_refresh_token")
+async def refresh_access_token(
+    request: Request,
+    response: Response,
+    session: DbSessionDep,
+) -> dict:
+    refresh_cookie = request.cookies.get("pm_refresh_token")
+    if not refresh_cookie:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token ausente.",
+        )
+
+    try:
+        claims = decode_access_token(refresh_cookie)
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token expirado.")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token inválido.")
+
+    if claims.get("type") != "refresh":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token não é do tipo refresh.")
+
+    user_id = int(claims.get("sub") or 0)
+    res = await session.execute(
+        text("""
+            SELECT u.id_usuario, u.id_organizacao, u.nome, u.email, u.cargo, u.ativo, u.revogado,
+                   o.nome_fantasia AS nome_organizacao, o.plano_assinatura
+            FROM public.sys_usuarios u
+            LEFT JOIN public.sys_organizacoes o ON o.id_organizacao = u.id_organizacao
+            WHERE u.id_usuario = :id_u
+        """),
+        {"id_u": user_id},
+    )
+    row = res.mappings().first()
+    if not row or not row["ativo"] or row["revogado"]:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Usuário inativo ou revogado.",
+        )
+
+    new_claims = {
+        "sub": str(row["id_usuario"]),
+        "id_usuario": row["id_usuario"],
+        "tenant_id": row["id_organizacao"],
+        "email": row["email"],
+        "nome": row["nome"],
+        "cargo": row["cargo"],
+        "nome_organizacao": row["nome_organizacao"],
+        "plano": row["plano_assinatura"],
+    }
+    new_access_token = _create_token(new_claims, timedelta(minutes=15))
+    new_refresh_token = _create_token(
+        {"sub": str(row["id_usuario"]), "tenant_id": row["id_organizacao"], "type": "refresh"},
+        timedelta(days=7),
+    )
+    settings = get_settings()
+    response.set_cookie(
+        key="pm_refresh_token",
+        value=new_refresh_token,
+        httponly=True,
+        samesite="lax",
+        secure=(settings.ENV == "production"),
+        max_age=7 * 24 * 3600,
+        path="/",
+    )
+    return {
+        "access_token": new_access_token,
+        "token_type": "bearer",
+        "expires_in": 900,
     }
 
 

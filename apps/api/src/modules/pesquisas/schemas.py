@@ -68,7 +68,10 @@ class PesquisaCreate(BaseModel):
     nome: str = Field(..., min_length=3, max_length=255)
     data_inicio: date
     data_fim: date
+    tse_status: str | None = None
     numero_registro_tse: str | None = None
+    data_registro_tse: date | None = None
+    data_divulgacao: date | None = None
     id_municipio: int
     id_amostra: int
     id_profissional: int
@@ -80,6 +83,11 @@ class PesquisaCreate(BaseModel):
     def _validate_dates(self) -> "PesquisaCreate":
         if self.data_fim < self.data_inicio:
             raise ValueError("data_fim não pode ser anterior a data_inicio.")
+        if self.data_registro_tse and self.data_divulgacao:
+            if (self.data_divulgacao - self.data_registro_tse).days < 5:
+                raise ValueError(
+                    "A data de divulgação deve respeitar o prazo legal mínimo de 5 dias após o registro no TSE."
+                )
         return self
 
 
@@ -87,7 +95,10 @@ class PesquisaUpdate(BaseModel):
     nome: str | None = None
     data_inicio: date | None = None
     data_fim: date | None = None
+    tse_status: str | None = None
     numero_registro_tse: str | None = None
+    data_registro_tse: date | None = None
+    data_divulgacao: date | None = None
     id_municipio: int | None = None
     id_amostra: int | None = None
     id_profissional: int | None = None
@@ -97,6 +108,11 @@ class PesquisaUpdate(BaseModel):
     def _validate_dates(self) -> "PesquisaUpdate":
         if self.data_inicio and self.data_fim and self.data_fim < self.data_inicio:
             raise ValueError("data_fim não pode ser anterior a data_inicio.")
+        if self.data_registro_tse and self.data_divulgacao:
+            if (self.data_divulgacao - self.data_registro_tse).days < 5:
+                raise ValueError(
+                    "A data de divulgação deve respeitar o prazo legal mínimo de 5 dias após o registro no TSE."
+                )
         return self
 
 

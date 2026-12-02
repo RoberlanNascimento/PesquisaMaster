@@ -130,6 +130,9 @@ class EntrevistaCreate(BaseModel):
     regiao_geografica: str | None = None
     latitude_coleta: float | None = None
     longitude_coleta: float | None = None
+    client_uuid: str | None = None
+    duracao_segundos: int | None = None
+    precisao_gps_metros: float | None = None
     respostas: list[RespostaItemCreate]
 
 
@@ -621,6 +624,23 @@ async def _update_pergunta_impl(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Pergunta não encontrada.",
+        )
+
+    freeze_res = await session.execute(
+        text(
+            """
+            SELECT COUNT(*)::int
+            FROM public.form_questionario_perguntas qp
+            JOIN public.campo_questionarios_pessoas cqp ON cqp.id_questionario = qp.id_questionario
+            WHERE qp.id_pergunta = :id
+            """
+        ),
+        {"id": id_pergunta},
+    )
+    if (freeze_res.scalar_one() or 0) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Congelamento estrutural: não é possível alterar pergunta já utilizada em questionário com entrevistas coletadas.",
         )
 
     fields_set = payload.model_fields_set
@@ -1141,6 +1161,22 @@ async def update_questionario_pergunta(
             detail=f"Vínculo questionario_pergunta #{id_questionario_pergunta} não encontrado.",
         )
 
+    freeze_res = await session.execute(
+        text(
+            """
+            SELECT COUNT(*)::int
+            FROM public.campo_questionarios_pessoas
+            WHERE id_questionario = :id_questionario
+            """
+        ),
+        {"id_questionario": existing["id_questionario"]},
+    )
+    if (freeze_res.scalar_one() or 0) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Congelamento estrutural: não é possível alterar perguntas de um questionário que já possui entrevistas coletadas.",
+        )
+
     fields_set = payload.model_fields_set
     new_id_cenario = payload.id_cenario if "id_cenario" in fields_set else existing["id_cenario"]
     new_ordem = payload.ordem if "ordem" in fields_set and payload.ordem is not None else existing["ordem"]
@@ -1274,6 +1310,39 @@ async def create_entrevista(
         {"tid": str(tenant_id)},
     )
 
+    # Garante colunas de metadados de coleta/idempotência em campo_questionarios_pessoas
+    await session.execute(
+        text(
+            """
+            ALTER TABLE public.campo_questionarios_pessoas
+                ADD COLUMN IF NOT EXISTS client_uuid VARCHAR(64),
+                ADD COLUMN IF NOT EXISTS duracao_segundos INTEGER,
+                ADD COLUMN IF NOT EXISTS precisao_gps_metros DOUBLE PRECISION
+            """
+        )
+    )
+
+    clean_uuid = (payload.client_uuid or "").strip()[:64] or None
+    if clean_uuid is not None:
+        idem_res = await session.execute(
+            text(
+                """
+                SELECT id_questionario_pessoa
+                FROM public.campo_questionarios_pessoas
+                WHERE client_uuid = :client_uuid AND id_organizacao = :id_org
+                LIMIT 1
+                """
+            ),
+            {"client_uuid": clean_uuid, "id_org": tenant_id},
+        )
+        existing_qp_id = idem_res.scalar_one_or_none()
+        if existing_qp_id is not None:
+            return {
+                "id_questionario_pessoa": int(existing_qp_id),
+                "respostas_salvas": 0,
+                "idempotent": True,
+            }
+
     qp_cen_res = await session.execute(
         text(
             """
@@ -1291,14 +1360,14 @@ async def create_entrevista(
 
     raw_sexo = (payload.sexo or "").strip()
     if raw_sexo.upper() in ("M", "MASCULINO"):
-        sexo_db = "M"
-        sexo_cat = "Masculino"
+        sexo_db: str | None = "M"
+        sexo_cat: str | None = "Masculino"
     elif raw_sexo.upper() in ("F", "FEMININO"):
         sexo_db = "F"
         sexo_cat = "Feminino"
     else:
-        sexo_db = "F"
-        sexo_cat = "Feminino"
+        sexo_db = None
+        sexo_cat = None
 
     faixa_etaria_db = (payload.faixa_etaria or "25-34").strip() or "25-34"
     escolaridade_db = (payload.escolaridade or "Medio").strip() or "Medio"
@@ -1339,11 +1408,13 @@ async def create_entrevista(
                 INSERT INTO public.campo_questionarios_pessoas (
                     id_questionario, id_pesquisa, id_pessoa, id_pesquisador,
                     latitude_coleta, longitude_coleta,
+                    client_uuid, duracao_segundos, precisao_gps_metros,
                     peso_amostral, status_auditoria, id_organizacao
                 )
                 VALUES (
                     :id_questionario, :id_pesquisa, :id_pessoa, :id_pesquisador,
                     :latitude_coleta, :longitude_coleta,
+                    :client_uuid, :duracao_segundos, :precisao_gps_metros,
                     1.000000, 'pendente', :id_org
                 )
                 RETURNING id_questionario_pessoa
@@ -1356,6 +1427,9 @@ async def create_entrevista(
                 "id_pesquisador": payload.id_pesquisador,
                 "latitude_coleta": payload.latitude_coleta,
                 "longitude_coleta": payload.longitude_coleta,
+                "client_uuid": clean_uuid,
+                "duracao_segundos": payload.duracao_segundos,
+                "precisao_gps_metros": payload.precisao_gps_metros,
                 "id_org": tenant_id,
             },
         )
@@ -1415,7 +1489,9 @@ async def create_entrevista(
         # Incrementa amostras_cotas.quantidade_coletada para as categorias demográficas correspondentes
         id_amostra = pesq.get("id_amostra")
         if id_amostra is not None:
-            categorias_alvo = [sexo_cat, sexo_db, faixa_etaria_db, escolaridade_db, faixa_renda_db]
+            categorias_alvo = [
+                c for c in (sexo_cat, sexo_db, faixa_etaria_db, escolaridade_db, faixa_renda_db) if c
+            ]
             await session.execute(
                 text(
                     """
@@ -1485,8 +1561,10 @@ async def delete_questionario_pergunta(
             detail="Não é permitido remover perguntas de um questionário bloqueado ou que já possui entrevistas coletadas.",
         )
     await session.execute(
-        text("DELETE FROM public.form_questionario_perguntas WHERE id_questionario_pergunta = :id"),
-        {"id": id_qp},
+        text(
+            "DELETE FROM public.form_questionario_perguntas WHERE id_questionario_pergunta = :id AND id_organizacao = :tid"
+        ),
+        {"id": id_qp, "tid": tenant.tenant_id},
     )
     await session.commit()
 
@@ -2111,7 +2189,25 @@ async def delete_cenario_candidato(
     id_cenario: int,
     id_candidato_produto: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> None:
+    freeze_res = await session.execute(
+        text(
+            """
+            SELECT COUNT(*)::int
+            FROM public.pesq_cenarios_pesquisa cp
+            JOIN public.campo_questionarios_pessoas cqp ON cqp.id_pesquisa = cp.id_pesquisa
+            WHERE cp.id_cenario = :id_cenario AND cp.id_organizacao = :tid
+            """
+        ),
+        {"id_cenario": id_cenario, "tid": tenant.tenant_id},
+    )
+    if (freeze_res.scalar_one() or 0) > 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Congelamento estrutural: não é possível remover candidato de cenário vinculado a pesquisa com entrevistas coletadas.",
+        )
+
     await session.execute(
         text(
             """

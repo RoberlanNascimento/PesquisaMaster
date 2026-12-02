@@ -64,8 +64,20 @@ export function BatteryItemsCatalogFeature(): React.JSX.Element {
 
   const notifySuccess = (msg: string): void => {
     setBannerSuccess(msg);
-    window.setTimeout(() => setBannerSuccess((prev) => (prev === msg ? null : prev)), 3500);
+    window.setTimeout(() => setBannerSuccess((prev) => (prev === msg ? null : prev)), 3000);
   };
+
+  useEffect(() => {
+    if (!bannerError) return;
+    const t = window.setTimeout(() => setBannerError(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [bannerError]);
+
+  useEffect(() => {
+    if (!modalError) return;
+    const t = window.setTimeout(() => setModalError(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [modalError]);
 
   const loadData = useCallback(async (): Promise<void> => {
     setIsLoading(true);

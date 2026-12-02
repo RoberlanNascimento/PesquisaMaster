@@ -270,12 +270,6 @@ async def create_amostra(
             {"mid": payload.id_municipio},
         )
         bairros_list = [dict(r) for r in bairro_res.mappings().all()]
-        if not bairros_list:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Nenhum bairro ativo encontrado para o município selecionado. Cadastre ao menos um bairro antes de gerar cotas automáticas.",
-            )
-
         pesos_bairros = [float(b["peso"]) for b in bairros_list]
 
         defaults = [
@@ -295,21 +289,35 @@ async def create_amostra(
             )
             id_dim = dim_res.scalar_one()
             allocs_cat = _hare_niemeyer(final_n, [c[1] for c in cats])
-            for (cat_name, _pct_cat), qtd_cat in zip(cats, allocs_cat):
-                allocs_bairro = _hare_niemeyer(qtd_cat, pesos_bairros)
-                for b, qtd_b in zip(bairros_list, allocs_bairro):
-                    if qtd_b <= 0:
+            if not bairros_list:
+                for (cat_name, pct_cat), qtd_cat in zip(cats, allocs_cat):
+                    if qtd_cat <= 0:
                         continue
-                    pct_cell = round((qtd_b / final_n) * 100.0, 2) if final_n > 0 else 0.0
                     await session.execute(
                         text(
                             """
                             INSERT INTO pesq_amostras_cotas (id_amostra_dimensao, id_bairro, categoria, percentual_meta, quantidade_meta, quantidade_coletada, id_organizacao)
-                            VALUES (:id_dim, :id_bairro, :cat, :pct, :qtd, 0, :tid)
+                            VALUES (:id_dim, NULL, :cat, :pct, :qtd, 0, :tid)
                             """
                         ),
-                        {"id_dim": id_dim, "id_bairro": b["id_bairro"], "cat": cat_name, "pct": pct_cell, "qtd": qtd_b, "tid": tid},
+                        {"id_dim": id_dim, "cat": cat_name, "pct": round(pct_cat, 2), "qtd": qtd_cat, "tid": tid},
                     )
+            else:
+                for (cat_name, _pct_cat), qtd_cat in zip(cats, allocs_cat):
+                    allocs_bairro = _hare_niemeyer(qtd_cat, pesos_bairros)
+                    for b, qtd_b in zip(bairros_list, allocs_bairro):
+                        if qtd_b <= 0:
+                            continue
+                        pct_cell = round((qtd_b / final_n) * 100.0, 2) if final_n > 0 else 0.0
+                        await session.execute(
+                            text(
+                                """
+                                INSERT INTO pesq_amostras_cotas (id_amostra_dimensao, id_bairro, categoria, percentual_meta, quantidade_meta, quantidade_coletada, id_organizacao)
+                                VALUES (:id_dim, :id_bairro, :cat, :pct, :qtd, 0, :tid)
+                                """
+                            ),
+                            {"id_dim": id_dim, "id_bairro": b["id_bairro"], "cat": cat_name, "pct": pct_cell, "qtd": qtd_b, "tid": tid},
+                        )
 
     await session.commit()
     return amostra_row
@@ -400,7 +408,7 @@ async def create_cota_manual(
             ),
             {"id_amostra": id_amostra},
         )
-        id_bairro = b_res.scalar_one_or_none() or 1
+        id_bairro = b_res.scalar_one_or_none()
 
     res = await session.execute(
         text(
@@ -655,9 +663,11 @@ async def update_eleitorado_tse(
     id_eleitorado_tse: int,
     payload: EleitoradoTseSchema,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
     params = await _prepare_eleitorado_params(payload, session)
     params["id_eleitorado_tse"] = id_eleitorado_tse
+    params["tid"] = tenant.tenant_id
     res = await session.execute(
         text(
             """
@@ -676,7 +686,7 @@ async def update_eleitorado_tse(
                 fonte_endpoint = :fonte_endpoint,
                 id_usuario_captura = :id_usuario_captura,
                 hash_origem = :hash_origem
-            WHERE id_eleitorado_tse = :id_eleitorado_tse
+            WHERE id_eleitorado_tse = :id_eleitorado_tse AND id_organizacao = :tid
             RETURNING id_eleitorado_tse, id_municipio, ano_referencia, mes_referencia,
                       quantidade_eleitores, tipo_captura, data_captura
             """
@@ -694,18 +704,21 @@ async def update_eleitorado_tse(
 async def delete_eleitorado_tse(
     id_eleitorado_tse: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> None:
     linked = await session.execute(
-        text("SELECT COUNT(*) FROM pesq_amostras WHERE id_eleitorado_tse = :id"),
-        {"id": id_eleitorado_tse},
+        text("SELECT COUNT(*) FROM pesq_amostras WHERE id_eleitorado_tse = :id AND id_organizacao = :tid"),
+        {"id": id_eleitorado_tse, "tid": tenant.tenant_id},
     )
     if (linked.scalar_one() or 0) > 0:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Não é possível excluir este registro pois ele está vinculado a uma amostra.",
         )
-    await session.execute(
-        text("DELETE FROM geo_eleitorado_tse WHERE id_eleitorado_tse = :id"),
-        {"id": id_eleitorado_tse},
+    res = await session.execute(
+        text("DELETE FROM geo_eleitorado_tse WHERE id_eleitorado_tse = :id AND id_organizacao = :tid RETURNING id_eleitorado_tse"),
+        {"id": id_eleitorado_tse, "tid": tenant.tenant_id},
     )
+    if not res.first():
+        raise HTTPException(status_code=404, detail="Registro de eleitorado TSE não encontrado.")
     await session.commit()

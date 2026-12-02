@@ -267,6 +267,16 @@ export async function togglePesquisaBloqueioInDb(
   return mapBackendToSurveyRecord(data);
 }
 
+export async function clonePesquisaInDb(idPesquisa: number): Promise<SurveyRecord> {
+  const res = await fetch(`${API_PESQUISAS}/${idPesquisa}/clonar`, {
+    method: "POST",
+    headers: { Accept: "application/json" },
+  });
+  if (!res.ok) throw new Error(await parseErrorMessage(res, "Falha ao clonar onda da pesquisa"));
+  const data = (await res.json()) as BackendPesquisaOut;
+  return mapBackendToSurveyRecord(data);
+}
+
 export async function fetchPesquisasAuxOptions(): Promise<PesquisasAuxOptions> {
   const [munRes, amoRes, profRes] = await Promise.all([
     fetch(`${API_PESQUISAS}/aux/municipios`, { headers: { Accept: "application/json" } }),

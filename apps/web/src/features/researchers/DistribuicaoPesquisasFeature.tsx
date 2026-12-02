@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { SlideOverDrawer } from "../../components/ui/SlideOverDrawer";
 import { SearchableCombobox } from "../../components/ui/SearchableCombobox";
 import { NOCTURNE_TOKENS } from "../../lib/designTokens";
+import { confirmAction } from "../../components/ui/GlobalConfirmModal";
 
 const { colors, typography } = NOCTURNE_TOKENS;
 const API_BASE = "http://127.0.0.1:8000/api/v1/campo-operacoes";
@@ -92,8 +93,14 @@ export function DistribuicaoPesquisasFeature(): React.JSX.Element {
     setFeedback({ type, text });
     window.setTimeout(() => {
       setFeedback((prev) => (prev?.text === text ? null : prev));
-    }, 3500);
+    }, 3000);
   };
+
+  useEffect(() => {
+    if (!errorMsg) return;
+    const t = setTimeout(() => setErrorMsg(null), 3000);
+    return () => clearTimeout(t);
+  }, [errorMsg]);
 
   const loadData = useCallback(async (): Promise<void> => {
     setIsLoading(true);
@@ -207,6 +214,14 @@ export function DistribuicaoPesquisasFeature(): React.JSX.Element {
 
   const handleAssignGroup = async (): Promise<void> => {
     if (!selectedPesquisaId || selectedProfIds.length === 0) return;
+    const ok = await confirmAction({
+      title: "Confirmar atribuição de pesquisadores",
+      message: `Deseja vincular ${selectedProfIds.length} pesquisador(es) ao lote "${loteSetor.trim() || "Setor Geral"}" com meta de ${Math.max(1, Number(metaEntrevistas) || 150)} entrevistas?`,
+      confirmLabel: "Salvar",
+      variant: "info",
+    });
+    if (!ok) return;
+
     setSaving(true);
     try {
       const results = await Promise.all(
@@ -248,6 +263,14 @@ export function DistribuicaoPesquisasFeature(): React.JSX.Element {
   };
 
   const handleUnlink = async (idAtribuicao: number): Promise<void> => {
+    const ok = await confirmAction({
+      title: "Desvincular pesquisador",
+      message: "Deseja realmente desvincular este pesquisador da pesquisa?",
+      confirmLabel: "Desvincular",
+      variant: "danger",
+    });
+    if (!ok) return;
+
     setRemovingId(idAtribuicao);
     try {
       const res = await fetch(`${API_BASE}/atribuicoes/${idAtribuicao}`, {

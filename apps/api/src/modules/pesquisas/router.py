@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db_session
@@ -126,6 +127,26 @@ async def get_pesquisa(
 async def create_pesquisa(
     payload: PesquisaCreate, session: DbSessionDep, tenant: TenantDep
 ) -> PesquisaDbModel:
+    lim_res = await session.execute(
+        text("SELECT limite_pesquisas_ativas FROM public.sys_organizacoes WHERE id_organizacao = :tid"),
+        {"tid": tenant.tenant_id},
+    )
+    limite = int(lim_res.scalar_one_or_none() or 0)
+    if limite > 0:
+        cnt_res = await session.execute(
+            text(
+                "SELECT COUNT(*)::int FROM public.pesq_pesquisas "
+                "WHERE id_organizacao = :tid AND COALESCE(is_bloqueada, false) = false"
+            ),
+            {"tid": tenant.tenant_id},
+        )
+        active_count = int(cnt_res.scalar_one() or 0)
+        if active_count >= limite:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Limite de pesquisas ativas do plano SaaS atingido. Faça upgrade do plano.",
+            )
+
     repo = PesquisasRepository(session)
     return await repo.create(payload, tenant_id=tenant.tenant_id, user_id=tenant.user_id)
 
@@ -172,10 +193,36 @@ async def toggle_bloqueio(
 ) -> PesquisaDbModel:
     repo = PesquisasRepository(session)
     item = await repo.set_bloqueio(
-        id_pesquisa, is_bloqueada=is_bloqueada, motivo=motivo, tenant_id=tenant.tenant_id
+        id_pesquisa,
+        is_bloqueada=is_bloqueada,
+        motivo=motivo,
+        tenant_id=tenant.tenant_id,
+        user_id=tenant.user_id,
     )
     if not item:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Pesquisa não encontrada."
         )
     return item
+
+
+@router.post(
+    "/{id_pesquisa}/clonar",
+    response_model=PesquisaOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Clona pesquisa (nova onda) com seus cenários e vínculos de candidatos",
+)
+async def clone_pesquisa(
+    id_pesquisa: int,
+    session: DbSessionDep,
+    tenant: TenantDep,
+) -> PesquisaDbModel:
+    repo = PesquisasRepository(session)
+    cloned = await repo.clone_pesquisa(
+        id_pesquisa, tenant_id=tenant.tenant_id, user_id=tenant.user_id
+    )
+    if not cloned:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Pesquisa não encontrada."
+        )
+    return cloned

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { confirmAction } from "../../components/ui/GlobalConfirmModal";
 import { NOCTURNE_TOKENS } from "../../lib/designTokens";
 import { useUiSessionStore } from "../../lib/store";
 
@@ -56,6 +57,12 @@ export function OrganizationStayOnTopModal({
   const [storageBadge, setStorageBadge] = useState<"gcs" | "inline_fallback" | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!error) return;
+    const t = window.setTimeout(() => setError(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [error]);
 
   useEffect(() => {
     setLogoImgFailed(false);
@@ -151,6 +158,13 @@ export function OrganizationStayOnTopModal({
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
+    const ok = await confirmAction({
+      title: "Salvar dados da organização",
+      message: `Deseja salvar as alterações cadastrais da organização "${nomeFantasia || razaoSocial}"?`,
+      confirmLabel: "Salvar Organização",
+      variant: "info",
+    });
+    if (!ok) return;
     setError(null);
     setSaving(true);
     try {
@@ -326,7 +340,14 @@ export function OrganizationStayOnTopModal({
                 type="button"
                 data-testid="btn-remove-org-logo"
                 disabled={uploadingLogo}
-                onClick={() => {
+                onClick={async () => {
+                  const ok = await confirmAction({
+                    title: "Remover logomarca",
+                    message: "Deseja remover a logomarca atual da organização?",
+                    confirmLabel: "Remover",
+                    variant: "danger",
+                  });
+                  if (!ok) return;
                   setLogomarca("");
                   setLogoImgFailed(false);
                   setStorageBadge(null);

@@ -17,6 +17,12 @@ export function ClientCompanyRegistrationFeature(): React.JSX.Element {
 
   const [subTab, setSubTab] = useState<SubscreenTab>("COMPANIES");
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!feedbackMsg) return;
+    const t = window.setTimeout(() => setFeedbackMsg(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [feedbackMsg]);
   const [orgModalOpen, setOrgModalOpen] = useState(false);
   const [dbCompanies, setDbCompanies] = useState<readonly ClientCompanyRecord[] | null>(
     isJsdom ? null : [],
@@ -210,7 +216,6 @@ export function ClientCompanyRegistrationFeature(): React.JSX.Element {
             },
           ]);
           setFeedbackMsg(msg);
-          setTimeout(() => setFeedbackMsg(null), 4000);
         }}
       />
     </Card>

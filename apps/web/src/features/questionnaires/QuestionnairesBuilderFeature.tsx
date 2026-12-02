@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { NOCTURNE_TOKENS } from "../../lib/designTokens";
 import { SlideOverDrawer } from "../../components/ui/SlideOverDrawer";
 import { SearchableCombobox } from "../../components/ui/SearchableCombobox";
+import { confirmAction } from "../../components/ui/GlobalConfirmModal";
 import { useUiSessionStore } from "../../lib/store";
 
 const { colors, typography } = NOCTURNE_TOKENS;
@@ -166,8 +167,20 @@ export function QuestionnairesBuilderFeature(): React.JSX.Element {
 
   const notify = (msg: string): void => {
     setFeedback(msg);
-    window.setTimeout(() => setFeedback((prev) => (prev === msg ? null : prev)), 3500);
+    window.setTimeout(() => setFeedback((prev) => (prev === msg ? null : prev)), 3000);
   };
+
+  useEffect(() => {
+    if (!errorMsg) return;
+    const t = window.setTimeout(() => setErrorMsg(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [errorMsg]);
+
+  useEffect(() => {
+    if (!modalError) return;
+    const t = window.setTimeout(() => setModalError(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [modalError]);
 
   const loadAll = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -359,6 +372,16 @@ export function QuestionnairesBuilderFeature(): React.JSX.Element {
     body: Record<string, unknown> | null,
     okMsg: string
   ): Promise<void> => {
+    const isDelete = method === "DELETE";
+    const ok = await confirmAction({
+      title: isDelete ? "Confirmar exclusão" : "Confirmar alteração",
+      message: isDelete
+        ? "Deseja realmente excluir/remover este item? Esta ação não pode ser desfeita."
+        : "Deseja confirmar e salvar esta alteração?",
+      confirmLabel: isDelete ? "Excluir" : "Confirmar",
+      variant: isDelete ? "danger" : "info",
+    });
+    if (!ok) return;
     setDetailBusy(true);
     setErrorMsg(null);
     try {
@@ -414,6 +437,13 @@ export function QuestionnairesBuilderFeature(): React.JSX.Element {
   };
 
   const postAndReload = async (path: string, body: Record<string, unknown>, okMsg: string): Promise<void> => {
+    const ok = await confirmAction({
+      title: "Confirmar salvamento",
+      message: "Deseja salvar este registro no banco de dados?",
+      confirmLabel: "Salvar",
+      variant: "info",
+    });
+    if (!ok) return;
     setSaving(true);
     setErrorMsg(null);
     setModalError(null);
@@ -447,6 +477,13 @@ export function QuestionnairesBuilderFeature(): React.JSX.Element {
   };
 
   const deleteAndReload = async (path: string, okMsg: string): Promise<void> => {
+    const ok = await confirmAction({
+      title: "Confirmar exclusão",
+      message: "Deseja realmente excluir este registro? Esta ação não pode ser desfeita.",
+      confirmLabel: "Excluir",
+      variant: "danger",
+    });
+    if (!ok) return;
     setErrorMsg(null);
     try {
       const res = await fetch(`${API}${path}`, { method: "DELETE" });

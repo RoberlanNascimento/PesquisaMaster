@@ -112,6 +112,12 @@ export function AmostraDialogModal({
 
   const [errorMsg, setErrorMsg] = useState("");
   const [previewSample, setPreviewSample] = useState<PreviewSample | null>(null);
+
+  useEffect(() => {
+    if (!errorMsg) return;
+    const t = setTimeout(() => setErrorMsg(""), 3000);
+    return () => clearTimeout(t);
+  }, [errorMsg]);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
 

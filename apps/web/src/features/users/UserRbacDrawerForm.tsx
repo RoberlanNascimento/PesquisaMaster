@@ -43,6 +43,12 @@ export function UserRbacDrawerForm({
   const [photoError, setPhotoError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!photoError) return;
+    const t = window.setTimeout(() => setPhotoError(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [photoError]);
+
+  useEffect(() => {
     setPhotoImgFailed(false);
   }, [photoUrl]);
 

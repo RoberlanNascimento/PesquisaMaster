@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { NOCTURNE_BUTTON_STYLES, NOCTURNE_TOKENS } from "../../lib/designTokens";
+import { confirmAction } from "../../components/ui/GlobalConfirmModal";
 import { SearchableCombobox } from "../../components/ui/SearchableCombobox";
 import { AddCotaDialogModal, type ManualCotaPayload } from "./AddCotaDialogModal";
 import { AmostraDialogModal, type AmostraFormPayload } from "./AmostraDialogModal";
@@ -70,8 +71,14 @@ export function SamplingQuotasFeature(): React.JSX.Element {
     setFeedbackMsg(msg);
     window.setTimeout(() => {
       setFeedbackMsg((prev) => (prev === msg ? null : prev));
-    }, 3500);
+    }, 3000);
   };
+
+  useEffect(() => {
+    if (!errorMsg) return;
+    const t = setTimeout(() => setErrorMsg(null), 3000);
+    return () => clearTimeout(t);
+  }, [errorMsg]);
 
   const loadOpcoes = async (): Promise<void> => {
     setLoadingOpcoes(true);
@@ -151,6 +158,16 @@ export function SamplingQuotasFeature(): React.JSX.Element {
   }, [selectedAmostraId]);
 
   const handleSaveAmostra = async (payload: AmostraFormPayload, editingId: number | null): Promise<void> => {
+    const ok = await confirmAction({
+      title: editingId ? "Confirmar atualização da amostra" : "Confirmar criação da amostra",
+      message: editingId
+        ? `Deseja salvar as alterações na amostra "${payload.descricao}"?`
+        : `Deseja criar a nova amostra "${payload.descricao}"?`,
+      confirmLabel: "Salvar",
+      variant: "info",
+    });
+    if (!ok) return;
+
     const url = editingId ? `${API_BASE}/amostras/${editingId}` : `${API_BASE}/amostras`;
     const method = editingId ? "PUT" : "POST";
     const res = await fetch(url, {
@@ -172,6 +189,14 @@ export function SamplingQuotasFeature(): React.JSX.Element {
   };
 
   const handleDeleteAmostra = async (idAmostra: number): Promise<void> => {
+    const ok = await confirmAction({
+      title: "Excluir amostra",
+      message: `Deseja realmente excluir a amostra #${idAmostra} e suas cotas vinculadas?`,
+      confirmLabel: "Excluir",
+      variant: "danger",
+    });
+    if (!ok) return;
+
     const res = await fetch(`${API_BASE}/amostras/${idAmostra}`, { method: "DELETE" });
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
@@ -186,6 +211,14 @@ export function SamplingQuotasFeature(): React.JSX.Element {
   };
 
   const handleSaveEleitoradoTse = async (payload: EleitoradoTseFormPayload, editingId: number | null): Promise<void> => {
+    const ok = await confirmAction({
+      title: editingId ? "Atualizar eleitorado TSE" : "Salvar eleitorado TSE",
+      message: `Deseja salvar o registro de eleitorado TSE (${payload.mes_referencia}/${payload.ano_referencia})?`,
+      confirmLabel: "Salvar",
+      variant: "info",
+    });
+    if (!ok) return;
+
     const url = editingId ? `${API_BASE}/eleitorado-tse/${editingId}` : `${API_BASE}/eleitorado-tse`;
     const method = editingId ? "PUT" : "POST";
     const res = await fetch(url, {
@@ -202,6 +235,14 @@ export function SamplingQuotasFeature(): React.JSX.Element {
   };
 
   const handleDeleteEleitoradoTse = async (idEleitoradoTse: number): Promise<void> => {
+    const ok = await confirmAction({
+      title: "Excluir registro de eleitorado TSE",
+      message: `Deseja excluir o registro de eleitorado TSE #${idEleitoradoTse}?`,
+      confirmLabel: "Excluir",
+      variant: "danger",
+    });
+    if (!ok) return;
+
     const res = await fetch(`${API_BASE}/eleitorado-tse/${idEleitoradoTse}`, { method: "DELETE" });
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
@@ -213,6 +254,14 @@ export function SamplingQuotasFeature(): React.JSX.Element {
 
   const handleSaveManualCota = async (payload: ManualCotaPayload): Promise<void> => {
     if (!selectedAmostraId) return;
+    const ok = await confirmAction({
+      title: "Confirmar nova cota",
+      message: `Deseja adicionar a cota "${payload.categoria}" (${payload.quantidade_meta} entrevistas) à amostra?`,
+      confirmLabel: "Salvar",
+      variant: "info",
+    });
+    if (!ok) return;
+
     const res = await fetch(`${API_BASE}/amostras/${selectedAmostraId}/cotas`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -236,6 +285,14 @@ export function SamplingQuotasFeature(): React.JSX.Element {
     const pct = Number(editPct);
     const qtd = Number(editQtd);
     if (Number.isNaN(pct) || Number.isNaN(qtd) || qtd < 0) return;
+    const ok = await confirmAction({
+      title: "Confirmar atualização de cota",
+      message: `Deseja atualizar a cota para ${pct}% (${qtd} entrevistas)?`,
+      confirmLabel: "Salvar",
+      variant: "info",
+    });
+    if (!ok) return;
+
     setMutatingCotaId(idCota);
     try {
       const res = await fetch(`${API_BASE}/cotas/${idCota}`, {
@@ -257,7 +314,13 @@ export function SamplingQuotasFeature(): React.JSX.Element {
   };
 
   const handleDeleteCota = async (idCota: number): Promise<void> => {
-    if (!window.confirm("Deseja remover esta cota da amostra?")) return;
+    const ok = await confirmAction({
+      title: "Remover cota da amostra",
+      message: "Deseja realmente remover esta cota da amostra?",
+      confirmLabel: "Remover",
+      variant: "danger",
+    });
+    if (!ok) return;
     setMutatingCotaId(idCota);
     try {
       const res = await fetch(`${API_BASE}/cotas/${idCota}`, { method: "DELETE" });

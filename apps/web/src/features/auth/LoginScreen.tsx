@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { NOCTURNE_TOKENS } from "../../lib/designTokens";
 
 interface LoginScreenProps {
@@ -18,6 +18,12 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps): React.JSX.Ele
   const [senha, setSenha] = useState("123456");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!error) return;
+    const t = window.setTimeout(() => setError(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [error]);
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();

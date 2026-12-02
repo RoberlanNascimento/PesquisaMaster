@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   SAAS_PLANS,
   INITIAL_INVOICES,
@@ -11,12 +11,17 @@ export function ClientSubscriptionSubscreen(): React.JSX.Element {
   const [invoices] = useState<readonly SaasInvoice[]>(INITIAL_INVOICES);
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!feedback) return;
+    const t = window.setTimeout(() => setFeedback(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [feedback]);
+
   const activePlanData = SAAS_PLANS.find((p) => p.id === currentPlan) ?? SAAS_PLANS[1];
 
   const handleSelectPlan = (plan: SaasPlan): void => {
     setCurrentPlan(plan.id);
     setFeedback(`Plano alterado com sucesso para "${plan.name}". As novas cotas foram liberadas!`);
-    setTimeout(() => setFeedback(null), 4000);
   };
 
   return (

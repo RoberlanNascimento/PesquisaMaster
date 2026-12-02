@@ -32,6 +32,12 @@ export function SamplingDimensionsFeature(): React.JSX.Element {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!errorMsg) return;
+    const t = setTimeout(() => setErrorMsg(null), 3000);
+    return () => clearTimeout(t);
+  }, [errorMsg]);
+
   const loadData = async (): Promise<void> => {
     setLoading(true);
     setErrorMsg(null);

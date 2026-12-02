@@ -36,14 +36,25 @@ async def get_tenant_context(
     )
 
 
+require_tenant_context = get_tenant_context
+
+
 def require_roles(*allowed_roles: str):
     """Dependência RBAC para restringir rotas a cargos/perfis autorizados."""
     normalized = {r.strip().lower() for r in allowed_roles if r.strip()}
+    master_only = normalized == {"master"}
 
     async def _guard(current_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
         cargo = str(getattr(current_user, "cargo", "") or "").strip().lower()
         email = str(getattr(current_user, "email", "") or "").strip().lower()
-        # Master / superadmin sempre autorizados
+        if master_only:
+            if cargo in {"master", "superadmin"} or "master" in email:
+                return current_user
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Operação restrita ao perfil Master.",
+            )
+        # Master / administrador sempre autorizados nas demais rotas
         if cargo in {"master", "superadmin", "admin", "administrador"} or "master" in email:
             return current_user
         if cargo not in normalized:
@@ -79,5 +90,6 @@ __all__ = [
     "get_tenant_context",
     "get_tenant_db_session",
     "require_roles",
+    "require_tenant_context",
 ]
 

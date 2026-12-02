@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { NOCTURNE_TOKENS } from "../../lib/designTokens";
 import { useUiSessionStore } from "../../lib/store";
 import { ConfirmDialogModal } from "../../components/ui/ConfirmDialogModal";
+import { confirmAction } from "../../components/ui/GlobalConfirmModal";
 import {
   type SurveyRecord,
   type SurveyFormData,
@@ -10,6 +11,7 @@ import {
 import { SurveyDrawerForm } from "./SurveyDrawerForm";
 import { SurveyDetailPanel } from "./SurveyDetailPanel";
 import {
+  clonePesquisaInDb,
   createPesquisaInDb,
   fetchPesquisasAuxOptions,
   fetchPesquisasFromDb,
@@ -49,14 +51,21 @@ export function SurveysManagementFeature(): React.JSX.Element {
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [editingSurvey, setEditingSurvey] = useState<SurveyRecord | null>(null);
   const [confirmLockSurvey, setConfirmLockSurvey] = useState<SurveyRecord | null>(null);
+  const [cloningId, setCloningId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; kind: "success" | "error" } | null>(null);
 
   const notify = useCallback((message: string, kind: "success" | "error" = "success"): void => {
     setToast({ message, kind });
     setTimeout(() => {
       setToast((prev) => (prev?.message === message ? null : prev));
-    }, 3500);
+    }, 3000);
   }, []);
+
+  useEffect(() => {
+    if (!error) return;
+    const t = setTimeout(() => setError(null), 3000);
+    return () => clearTimeout(t);
+  }, [error]);
 
   const loadSurveys = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -108,6 +117,16 @@ export function SurveysManagementFeature(): React.JSX.Element {
   );
 
   const handleSave = async (formData: SurveyFormData): Promise<void> => {
+    const ok = await confirmAction({
+      title: editingSurvey ? "Confirmar atualização da pesquisa" : "Confirmar criação da pesquisa",
+      message: editingSurvey
+        ? `Deseja salvar as alterações na pesquisa "${formData.title}"?`
+        : `Deseja cadastrar a nova pesquisa "${formData.title}"?`,
+      confirmLabel: "Salvar",
+      variant: "info",
+    });
+    if (!ok) return;
+
     if (editingSurvey?.dbId && dbConnected) {
       try {
         const updated = await updatePesquisaInDb(editingSurvey.dbId, {
@@ -240,6 +259,24 @@ export function SurveysManagementFeature(): React.JSX.Element {
 
   const handleSurveyUpdated = (updated: SurveyRecord): void => {
     setSurveys((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+  };
+
+  const handleCloneWave = async (survey: SurveyRecord): Promise<void> => {
+    if (!survey.dbId) {
+      notify("Apenas pesquisas salvas no banco podem ser clonadas como nova onda.", "error");
+      return;
+    }
+    setCloningId(survey.id);
+    try {
+      const cloned = await clonePesquisaInDb(survey.dbId);
+      await loadSurveys();
+      setSelectedSurveyId(cloned.id);
+      notify(`Nova onda "${cloned.title}" clonada com sucesso!`, "success");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Erro ao clonar onda da pesquisa.", "error");
+    } finally {
+      setCloningId(null);
+    }
   };
 
   return (
@@ -524,6 +561,25 @@ export function SurveysManagementFeature(): React.JSX.Element {
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div style={{ display: "inline-flex", gap: "6px" }}>
+                          <button
+                            type="button"
+                            data-testid={`btn-clone-survey-${s.id}`}
+                            disabled={!s.dbId || cloningId === s.id}
+                            onClick={() => void handleCloneWave(s)}
+                            style={{
+                              padding: "5px 10px",
+                              borderRadius: "8px",
+                              border: `1px solid ${colors.borderSubtle}`,
+                              backgroundColor: "transparent",
+                              color: colors.primary,
+                              fontSize: "12px",
+                              fontWeight: 500,
+                              cursor: !s.dbId || cloningId === s.id ? "not-allowed" : "pointer",
+                              opacity: !s.dbId || cloningId === s.id ? 0.5 : 1,
+                            }}
+                          >
+                            {cloningId === s.id ? "Clonando..." : "Clonar Onda"}
+                          </button>
                           <button
                             type="button"
                             onClick={() => {

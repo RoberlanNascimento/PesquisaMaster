@@ -1,4 +1,4 @@
-# Orquestração local completa (db, redis, api, web)
+# Orquestração completa SaaS (db, redis, api, web)
 services:
   db:
     image: postgis/postgis:16-3.4-alpine
@@ -31,6 +31,44 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: pesquisamaster-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@db:5432/pesquisamaster}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-}
+    container_name: pesquisamaster-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-5173}:80"
 
 volumes:
   pgdata:

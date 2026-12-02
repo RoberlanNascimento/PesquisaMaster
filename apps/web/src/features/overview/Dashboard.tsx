@@ -35,6 +35,17 @@ export function Dashboard(): React.JSX.Element {
   const [selectedDate, setSelectedDate] = useState<string>("ALL");
   const [selectedSurveyId, setSelectedSurveyId] = useState<string>("");
   const [dossierOpen, setDossierOpen] = useState<boolean>(false);
+  const [weightingMode, setWeightingMode] = useState<"bruto" | "ponderado">(() => {
+    if (typeof window === "undefined") return "ponderado";
+    return localStorage.getItem("pm_weighting_mode") === "bruto" ? "bruto" : "ponderado";
+  });
+
+  const handleSetWeightingMode = (mode: "bruto" | "ponderado"): void => {
+    setWeightingMode(mode);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("pm_weighting_mode", mode);
+    }
+  };
   const [dbStats, setDbStats] = useState<any>({
     total_pesquisas: 0,
     total_cidades: 0,
@@ -326,9 +337,45 @@ export function Dashboard(): React.JSX.Element {
 
       <Card
         title="Dashboard - Pesquisas Eleitorais (Banco de Dados)"
-        subtitle="Dados oficiais apurados diretamente das tabelas pesquisas, respostas e relatorios_tabulacao"
+        subtitle={`Dados oficiais apurados diretamente das tabelas pesquisas, respostas e relatorios_tabulacao • Modo: ${weightingMode === "ponderado" ? "Ponderado (Raking)" : "Bruto"}`}
         badgeText={activeSurvey ? `Protocolo ${activeSurvey.protocolTse}` : undefined}
       >
+        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "12px" }}>
+          <div
+            data-testid="toggle-weighting-mode"
+            style={{
+              display: "inline-flex",
+              borderRadius: "10px",
+              border: `1px solid ${colors.borderSubtle}`,
+              backgroundColor: colors.surfaceContainerLow,
+              padding: "2px",
+              gap: "2px",
+            }}
+          >
+            {(["bruto", "ponderado"] as const).map((mode) => {
+              const active = weightingMode === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => handleSetWeightingMode(mode)}
+                  style={{
+                    padding: "5px 10px",
+                    borderRadius: "8px",
+                    border: "none",
+                    backgroundColor: active ? colors.primaryContainer : "transparent",
+                    color: active ? colors.onPrimary : colors.textMuted,
+                    fontSize: "11px",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {mode === "bruto" ? "Bruto" : "Ponderado (Raking)"}
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <div
           style={{
             display: "grid",

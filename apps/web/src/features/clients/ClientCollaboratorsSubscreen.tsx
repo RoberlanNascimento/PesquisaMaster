@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { type CollaboratorRole, useUiSessionStore } from "../../lib/store";
 import { INPUT_STYLE, LABEL_STYLE, ROLE_CONFIG } from "./collaboratorConfig";
 
@@ -16,6 +16,12 @@ export function ClientCollaboratorsSubscreen(): React.JSX.Element {
   const [credentialOrDevice, setCredentialOrDevice] = useState<string>("");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!feedback) return;
+    const t = window.setTimeout(() => setFeedback(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [feedback]);
 
   const filteredCollaborators = useMemo(
     () => collaborators.filter((c) => roleFilter === "ALL" || c.role === roleFilter),

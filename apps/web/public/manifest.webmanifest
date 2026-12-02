@@ -1,0 +1,11 @@
+{
+  "name": "PesquisaMaster — Coleta & Inteligência Eleitoral",
+  "short_name": "PesquisaMaster",
+  "description": "Plataforma Eleitoral TSE, Coleta Offline-First PWA & Tabulação Multi-Tenant",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#131314",
+  "theme_color": "#131314",
+  "lang": "pt-BR",
+  "icons": []
+}

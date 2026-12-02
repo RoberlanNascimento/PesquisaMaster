@@ -3,6 +3,7 @@ import { EnterpriseCrudWorkspace } from "../../components/ui/EnterpriseCrudWorks
 import { SlideOverDrawer } from "../../components/ui/SlideOverDrawer";
 import { SearchableCombobox } from "../../components/ui/SearchableCombobox";
 import { ConfirmDialogModal } from "../../components/ui/ConfirmDialogModal";
+import { confirmAction } from "../../components/ui/GlobalConfirmModal";
 import { NOCTURNE_TOKENS } from "../../lib/designTokens";
 
 const { colors } = NOCTURNE_TOKENS;
@@ -77,8 +78,20 @@ export function QuestionsCatalogFeature(): React.JSX.Element {
 
   const notifySuccess = (msg: string): void => {
     setBannerSuccess(msg);
-    window.setTimeout(() => setBannerSuccess((prev) => (prev === msg ? null : prev)), 3500);
+    window.setTimeout(() => setBannerSuccess((prev) => (prev === msg ? null : prev)), 3000);
   };
+
+  useEffect(() => {
+    if (!bannerError) return;
+    const t = window.setTimeout(() => setBannerError(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [bannerError]);
+
+  useEffect(() => {
+    if (!modalError) return;
+    const t = window.setTimeout(() => setModalError(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [modalError]);
 
   const loadQuestions = useCallback(async (): Promise<void> => {
     try {
@@ -198,6 +211,13 @@ export function QuestionsCatalogFeature(): React.JSX.Element {
   };
 
   const handleDeleteBatteryItem = async (itemId: number): Promise<void> => {
+    const ok = await confirmAction({
+      title: "Remover item de bateria",
+      message: "Deseja realmente remover este item de bateria da pergunta?",
+      confirmLabel: "Remover",
+      variant: "danger",
+    });
+    if (!ok) return;
     setBatteryBusy(true);
     setModalError(null);
     try {
@@ -260,6 +280,16 @@ export function QuestionsCatalogFeature(): React.JSX.Element {
       setModalError("Informe o enunciado da pergunta.");
       return;
     }
+    const isEdit = editingQuestion !== null;
+    const ok = await confirmAction({
+      title: isEdit ? "Confirmar atualização da pergunta" : "Confirmar cadastro de pergunta",
+      message: isEdit
+        ? `Deseja salvar as alterações na pergunta #${editingQuestion.id}?`
+        : "Deseja cadastrar esta nova pergunta no catálogo?",
+      confirmLabel: isEdit ? "Salvar Alterações" : "Cadastrar",
+      variant: "info",
+    });
+    if (!ok) return;
     setSaving(true);
     setModalError(null);
     setBannerError(null);

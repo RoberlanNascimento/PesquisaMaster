@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { EnterpriseCrudWorkspace } from "../../components/ui/EnterpriseCrudWorkspace";
+import { confirmAction } from "../../components/ui/GlobalConfirmModal";
 import { RbacGuard } from "../../components/security/RbacGuard";
 import { RbacUsersModals } from "./RbacUsersModals";
 import { RbacUserRowActions } from "./RbacUserRowActions";
@@ -32,6 +33,12 @@ export function RbacUsersFeature(): React.JSX.Element {
   const [orgModalOpen, setOrgModalOpen] = useState(false);
   const [revokingTarget, setRevokingTarget] = useState<UserAccountRecord | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!feedbackMsg) return;
+    const t = window.setTimeout(() => setFeedbackMsg(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [feedbackMsg]);
   const activeTenantId = useUiSessionStore((state) => state.activeTenantId);
   const currentUserId = useUiSessionStore((state) => state.currentUser?.id);
   const currentUserEmail = useUiSessionStore((state) => state.currentUser?.email) || "admin@dataopinion.com.br";
@@ -100,6 +107,16 @@ export function RbacUsersFeature(): React.JSX.Element {
   );
 
   const handleSave = async (data: UserAccountFormData): Promise<void> => {
+    const ok = await confirmAction({
+      title: editingUser ? "Salvar alterações do usuário" : "Cadastrar novo usuário",
+      message: editingUser
+        ? `Deseja salvar as alterações no cadastro de "${data.fullName}" (${data.email})?`
+        : `Deseja cadastrar o usuário "${data.fullName}" (${data.email}) com o perfil selecionado?`,
+      confirmLabel: editingUser ? "Salvar Alterações" : "Cadastrar Usuário",
+      variant: "info",
+    });
+    if (!ok) return;
+
     const dbCargo = mapRoleToDbCargo(data.role);
     if (editingUser) {
       if (isJsdom) {
@@ -132,7 +149,7 @@ export function RbacUsersFeature(): React.JSX.Element {
               ? `Erro: ${body.detail}`
               : `Erro ao atualizar usuário (HTTP ${res.status}).`,
           );
-          setTimeout(() => setFeedbackMsg(null), 5000);
+          setTimeout(() => setFeedbackMsg(null), 3000);
           return;
         }
         setUsers((prev) =>
@@ -153,7 +170,7 @@ export function RbacUsersFeature(): React.JSX.Element {
         setTimeout(() => setFeedbackMsg(null), 3000);
       } catch {
         setFeedbackMsg("Erro de conexão ao atualizar usuário no servidor.");
-        setTimeout(() => setFeedbackMsg(null), 5000);
+        setTimeout(() => setFeedbackMsg(null), 3000);
       }
       return;
     }
@@ -185,7 +202,7 @@ export function RbacUsersFeature(): React.JSX.Element {
     }
 
     setFeedbackMsg(result.error ? `Erro: ${result.error}` : "Erro ao cadastrar usuário no servidor.");
-    setTimeout(() => setFeedbackMsg(null), 5000);
+    setTimeout(() => setFeedbackMsg(null), 3000);
   };
 
   const handleRevokeSessions = async (): Promise<void> => {
@@ -195,7 +212,7 @@ export function RbacUsersFeature(): React.JSX.Element {
     if (revokingTarget.role === "ADMIN_SISTEMA" && revokingTarget.isActive && activeAdmins.length <= 1) {
       setFeedbackMsg("Bloqueado: não é possível revogar o último administrador ativo do sistema.");
       setRevokingTarget(null);
-      setTimeout(() => setFeedbackMsg(null), 4000);
+      setTimeout(() => setFeedbackMsg(null), 3000);
       return;
     }
 
@@ -209,7 +226,7 @@ export function RbacUsersFeature(): React.JSX.Element {
         if (!res.ok) {
           setFeedbackMsg(body.detail || "Não foi possível revogar o acesso deste usuário.");
           setRevokingTarget(null);
-          setTimeout(() => setFeedbackMsg(null), 4000);
+          setTimeout(() => setFeedbackMsg(null), 3000);
           return;
         }
         setUsers((prev) =>
@@ -339,7 +356,7 @@ export function RbacUsersFeature(): React.JSX.Element {
         onCloseOrg={() => setOrgModalOpen(false)}
         onSuccessFeedback={(msg) => {
           setFeedbackMsg(msg);
-          setTimeout(() => setFeedbackMsg(null), 4000);
+          setTimeout(() => setFeedbackMsg(null), 3000);
         }}
         onConfirmRevoke={handleRevokeSessions}
         onCancelRevoke={() => setRevokingTarget(null)}

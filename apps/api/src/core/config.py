@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     app_name: str = "PesquisaMaster API"
     app_version: str = "0.1.0"
     environment: Literal["development", "staging", "production", "test"] = "development"
+    ENV: str = "development"
+    PUBLIC_API_URL: str = "http://127.0.0.1:8000"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
 

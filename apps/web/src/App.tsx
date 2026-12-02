@@ -1,6 +1,7 @@
 import React, { useEffect } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { SidebarNav } from "./components/ui/SidebarNav";
+import { GlobalConfirmHost } from "./components/ui/GlobalConfirmModal";
 import { StandardPageTemplate } from "./components/layout/StandardPageTemplate";
 import { WorkspaceTabResolver } from "./components/layout/WorkspaceTabResolver";
 import { RbacProvider } from "./components/security/RbacGuard";
@@ -141,6 +142,7 @@ export function App(): React.JSX.Element {
     <QueryClientProvider client={queryClient}>
       <RbacProvider>
         <MainWorkspace />
+        <GlobalConfirmHost />
       </RbacProvider>
     </QueryClientProvider>
   );

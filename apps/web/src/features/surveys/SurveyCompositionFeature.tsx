@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { EnterpriseCrudWorkspace } from "../../components/ui/EnterpriseCrudWorkspace";
 import { ConfirmDialogModal } from "../../components/ui/ConfirmDialogModal";
+import { confirmAction } from "../../components/ui/GlobalConfirmModal";
 import { INITIAL_SURVEYS, type SurveyRecord } from "./surveysData";
 import { fetchPesquisasFromDb } from "./pesquisasApi";
 import {
@@ -66,6 +67,12 @@ export function SurveyCompositionFeature(): React.JSX.Element {
   const [editingItem, setEditingItem] = useState<SurveyCompositionRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SurveyCompositionRecord | null>(null);
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!feedbackToast) return;
+    const t = setTimeout(() => setFeedbackToast(null), 3000);
+    return () => clearTimeout(t);
+  }, [feedbackToast]);
 
   useEffect(() => {
     let active = true;
@@ -156,8 +163,16 @@ export function SurveyCompositionFeature(): React.JSX.Element {
     [filterSurvey, filterOffice, filterStatus]
   );
 
-  const handleSave = (data: SurveyCompositionFormData): void => {
+  const handleSave = async (data: SurveyCompositionFormData): Promise<void> => {
     const survey = surveys.find((s) => s.id === data.surveyId) ?? surveys[0] ?? INITIAL_SURVEYS[0]!;
+    const ok = await confirmAction({
+      title: "Confirmar composição de pesquisa",
+      message: `Deseja salvar a composição "${data.compositionVersion}" para "${survey.protocolTse}" com ${data.questionnaireIds.length} questionário(s)?`,
+      confirmLabel: "Salvar",
+      variant: "info",
+    });
+    if (!ok) return;
+
     const newRecord: SurveyCompositionRecord = {
       id: editingItem?.id ?? `comp-surv-${Date.now()}`,
       surveyId: survey.id,

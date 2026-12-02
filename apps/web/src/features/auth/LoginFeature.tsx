@@ -83,6 +83,12 @@ export function LoginFeature(): React.JSX.Element {
   const [password, setPassword] = useState<string>("123456");
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
+
+  useEffect(() => {
+    if (!errorMsg) return;
+    const t = window.setTimeout(() => setErrorMsg(""), 3000);
+    return () => window.clearTimeout(t);
+  }, [errorMsg]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [branding, setBranding] = useState<OrgBranding | null>(() => getCachedOrgBranding());
   const [logoImgFailed, setLogoImgFailed] = useState<boolean>(false);

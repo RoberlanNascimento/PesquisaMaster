@@ -20,12 +20,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db_session
-from src.modules.pesquisas.tenant_context import get_current_user
+from src.modules.pesquisas.tenant_context import get_current_user, require_tenant_context
 
 integracao_router = APIRouter(
     prefix="/api/v1/integracoes",
     tags=["Conferência Oficial TSE / IBGE"],
-    dependencies=[Depends(get_current_user)],
+    dependencies=[Depends(require_tenant_context)],
 )
 
 TSE_PERFIL_ATUAL_URL = (

@@ -57,6 +57,12 @@ export function SurveyDetailPanel({
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!error) return;
+    const t = setTimeout(() => setError(null), 3000);
+    return () => clearTimeout(t);
+  }, [error]);
+
   const [amostras, setAmostras] = useState<readonly BackendAmostraOut[]>([]);
   const [municipios, setMunicipios] = useState<readonly BackendMunicipioOut[]>([]);
   const [profissionais, setProfissionais] = useState<readonly BackendProfissionalOut[]>([]);

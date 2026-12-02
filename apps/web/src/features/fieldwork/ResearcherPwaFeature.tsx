@@ -1,6 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { QuestionOptionSchema } from "../../api-client";
 import { Card } from "../../components/ui/Card";
+import {
+  enqueueOfflineInterviewDb,
+  generateClientUuid,
+  getAllOfflineInterviewsDb,
+  removeOfflineInterviewDb,
+} from "../../lib/offlineQueueDb";
 import { useUiSessionStore } from "../../lib/store";
 
 const API_BASE = "http://127.0.0.1:8000/api/v1/questionarios-db";
@@ -133,6 +139,8 @@ interface PwaAnswerEntry {
 }
 
 interface QueuedInterviewPayload {
+  readonly client_uuid?: string;
+  readonly duracao_segundos?: number;
   readonly id_pesquisa: number;
   readonly id_questionario: number;
   readonly sexo?: string | null;
@@ -209,6 +217,23 @@ export function ResearcherPwaFeature(): React.JSX.Element {
   const [queuedPayloads, setQueuedPayloads] = useState<readonly QueuedInterviewPayload[]>([]);
   const [syncing, setSyncing] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ readonly type: "success" | "error"; readonly text: string } | null>(null);
+  const interviewStartedAtRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    let cancelled = false;
+    getAllOfflineInterviewsDb()
+      .then((records) => {
+        if (cancelled || records.length === 0) return;
+        const hydrated = records.map(
+          (r) => r.payload as unknown as QueuedInterviewPayload,
+        );
+        setQueuedPayloads(hydrated);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [selectedSector, setSelectedSector] = useState<string>("Zona Sul — Setor 355030801");
   const [selectedProfile, setSelectedProfile] = useState<string>(
@@ -466,7 +491,13 @@ export function ResearcherPwaFeature(): React.JSX.Element {
     const latNum = Number(gpsCoords.lat);
     const lonNum = Number(gpsCoords.lon);
 
+    const duracaoSegundos = Math.max(
+      1,
+      Math.round((Date.now() - interviewStartedAtRef.current) / 1000),
+    );
     return {
+      client_uuid: generateClientUuid(),
+      duracao_segundos: duracaoSegundos,
       id_pesquisa: activePesquisaId,
       id_questionario: activeQuestionario.id_questionario,
       sexo,
@@ -485,11 +516,17 @@ export function ResearcherPwaFeature(): React.JSX.Element {
     const payload = buildCurrentPayload();
     if (payload) {
       setQueuedPayloads((prev) => [...prev, payload]);
+      void enqueueOfflineInterviewDb(
+        payload as unknown as Record<string, unknown>,
+        payload.duracao_segundos ?? 0,
+        payload.client_uuid,
+      );
+      interviewStartedAtRef.current = Date.now();
       setAnswers({});
       setBatteryAnswers({});
       setFeedback({
         type: "success",
-        text: `Entrevista assinada e enfileirada (${payload.respostas.length} resposta(s)). Clique em Sincronizar para enviar ao PostgreSQL.`,
+        text: `Entrevista assinada e salva no IndexedDB (${payload.respostas.length} resposta(s)). Clique em Sincronizar para enviar ao PostgreSQL.`,
       });
     }
     enqueueOfflineInterview();
@@ -507,6 +544,7 @@ export function ResearcherPwaFeature(): React.JSX.Element {
     try {
       let totalSavedAnswers = 0;
       const savedIds: number[] = [];
+      const syncedUuids = new Set<string>();
       for (const payload of payloads) {
         const res = await fetch(API_ENTREVISTAS, {
           method: "POST",
@@ -520,9 +558,16 @@ export function ResearcherPwaFeature(): React.JSX.Element {
         const data = (await res.json()) as { id_questionario_pessoa: number; respostas_salvas: number };
         savedIds.push(data.id_questionario_pessoa);
         totalSavedAnswers += data.respostas_salvas;
+        if (payload.client_uuid) {
+          syncedUuids.add(payload.client_uuid);
+          await removeOfflineInterviewDb(payload.client_uuid);
+        }
       }
-      setQueuedPayloads([]);
+      setQueuedPayloads((prev) =>
+        prev.filter((item) => !item.client_uuid || !syncedUuids.has(item.client_uuid)),
+      );
       clearOfflineQueue();
+      interviewStartedAtRef.current = Date.now();
       setAnswers({});
       setBatteryAnswers({});
       setInterviewCounter((prev) => prev + 1);

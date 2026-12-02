@@ -6,10 +6,11 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db_session
-from src.modules.pesquisas.tenant_context import get_current_user
+from src.modules.pesquisas.tenant_context import get_current_user, require_tenant_context
 
 bairros_router = APIRouter(
     prefix="/bairros",
@@ -97,8 +98,31 @@ async def get_bairro(id_bairro: int, session: DbSessionDep) -> dict[str, Any]:
     return _format_bairro_row(row)
 
 
-@bairros_router.post("", status_code=status.HTTP_201_CREATED, summary="Cadastra novo bairro")
+async def _validate_regiao_belongs_to_municipio(
+    session: AsyncSession, id_regiao_zona: int | None, id_municipio: int
+) -> None:
+    if id_regiao_zona is None:
+        return
+    rz_res = await session.execute(
+        text("SELECT id_municipio FROM geo_regiao_zonas WHERE id_regiao_zona = :id_rz"),
+        {"id_rz": id_regiao_zona},
+    )
+    rz_mun = rz_res.scalar_one_or_none()
+    if rz_mun is None or int(rz_mun) != int(id_municipio):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A região/zona informada não pertence ao município selecionado.",
+        )
+
+
+@bairros_router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    summary="Cadastra novo bairro",
+    dependencies=[Depends(require_tenant_context)],
+)
 async def create_bairro(payload: BairroCreate, session: DbSessionDep) -> dict[str, Any]:
+    await _validate_regiao_belongs_to_municipio(session, payload.id_regiao_zona, payload.id_municipio)
     query = text(
         "INSERT INTO geo_bairros_ibge (id_municipio, id_regiao_zona, codigo_bairro_ibge, "
         "nome_bairro, populacao_total, eleitorado_total, renda_media_domiciliar, ativo) "
@@ -124,7 +148,11 @@ async def create_bairro(payload: BairroCreate, session: DbSessionDep) -> dict[st
     return _format_bairro_row(created)
 
 
-@bairros_router.put("/{id_bairro}", summary="Atualiza dados do bairro")
+@bairros_router.put(
+    "/{id_bairro}",
+    summary="Atualiza dados do bairro",
+    dependencies=[Depends(require_tenant_context)],
+)
 async def update_bairro(
     id_bairro: int, payload: BairroUpdate, session: DbSessionDep
 ) -> dict[str, Any]:
@@ -142,6 +170,7 @@ async def update_bairro(
     clean_rz = (
         payload.id_regiao_zona if payload.id_regiao_zona is not None else cur_map["id_regiao_zona"]
     )
+    await _validate_regiao_belongs_to_municipio(session, clean_rz, clean_mun)
     clean_cod = (
         payload.codigo_bairro_ibge
         if payload.codigo_bairro_ibge is not None
@@ -194,14 +223,25 @@ async def update_bairro(
     return _format_bairro_row(updated)
 
 
-@bairros_router.delete("/{id_bairro}", summary="Remove bairro")
+@bairros_router.delete(
+    "/{id_bairro}",
+    summary="Remove bairro",
+    dependencies=[Depends(require_tenant_context)],
+)
 async def delete_bairro(id_bairro: int, session: DbSessionDep) -> dict[str, Any]:
-    res = await session.execute(
-        text("DELETE FROM geo_bairros_ibge WHERE id_bairro = :id RETURNING id_bairro"),
-        {"id": id_bairro},
-    )
-    deleted = res.fetchone()
-    if not deleted:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bairro não encontrado.")
-    await session.commit()
+    try:
+        res = await session.execute(
+            text("DELETE FROM geo_bairros_ibge WHERE id_bairro = :id RETURNING id_bairro"),
+            {"id": id_bairro},
+        )
+        deleted = res.fetchone()
+        if not deleted:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bairro não encontrado.")
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Não é possível excluir este bairro pois ele está vinculado a cotas, atribuições ou registros de eleitorado.",
+        ) from exc
     return {"deleted": True, "id_bairro": id_bairro}

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { EnterpriseCrudWorkspace } from "../../components/ui/EnterpriseCrudWorkspace";
 import { SlideOverDrawer } from "../../components/ui/SlideOverDrawer";
 import { SearchableCombobox, type ComboboxOption } from "../../components/ui/SearchableCombobox";
+import { confirmAction } from "../../components/ui/GlobalConfirmModal";
 import { NOCTURNE_TOKENS } from "../../lib/designTokens";
 
 const { colors } = NOCTURNE_TOKENS;
@@ -108,6 +109,12 @@ export function ScenarioCandidatesFeature(): React.JSX.Element {
   const [submitting, setSubmitting] = useState(false);
   const [removingKey, setRemovingKey] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!formError) return;
+    const t = setTimeout(() => setFormError(null), 3000);
+    return () => clearTimeout(t);
+  }, [formError]);
 
   const loadData = useCallback(async (): Promise<void> => {
     try {
@@ -227,6 +234,14 @@ export function ScenarioCandidatesFeature(): React.JSX.Element {
       return;
     }
 
+    const ok = await confirmAction({
+      title: "Confirmar vínculo na cartela",
+      message: `Deseja vincular este candidato ao cenário na posição #${ordem}?`,
+      confirmLabel: "Vincular",
+      variant: "info",
+    });
+    if (!ok) return;
+
     setSubmitting(true);
     setFormError(null);
     try {
@@ -260,6 +275,14 @@ export function ScenarioCandidatesFeature(): React.JSX.Element {
   };
 
   const handleRemove = async (record: ScenarioCandidateRecord): Promise<void> => {
+    const ok = await confirmAction({
+      title: "Remover candidato do cenário",
+      message: `Deseja remover "${record.candidateName}" de "${record.scenarioLabel}"?`,
+      confirmLabel: "Remover",
+      variant: "danger",
+    });
+    if (!ok) return;
+
     setRemovingKey(record.id);
     try {
       const res = await fetch(

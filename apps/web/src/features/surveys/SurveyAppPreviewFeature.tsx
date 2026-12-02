@@ -154,6 +154,12 @@ export function SurveyAppPreviewFeature(): React.JSX.Element {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!error) return;
+    const t = setTimeout(() => setError(null), 3000);
+    return () => clearTimeout(t);
+  }, [error]);
+
   const [questionarios, setQuestionarios] = useState<readonly BackendQuestionario[]>([]);
   const [qpLinks, setQpLinks] = useState<readonly BackendQuestionarioPergunta[]>([]);
   const [perguntas, setPerguntas] = useState<readonly BackendPergunta[]>([]);

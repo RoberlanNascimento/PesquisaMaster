@@ -147,6 +147,17 @@ export function ClientPresentationReportFeature(): React.JSX.Element {
   const [includeTable, setIncludeTable] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [weightingMode, setWeightingMode] = useState<"bruto" | "ponderado">(() => {
+    if (typeof window === "undefined") return "ponderado";
+    return localStorage.getItem("pm_weighting_mode") === "bruto" ? "bruto" : "ponderado";
+  });
+
+  const handleSetWeightingMode = (mode: "bruto" | "ponderado"): void => {
+    setWeightingMode(mode);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("pm_weighting_mode", mode);
+    }
+  };
 
   useEffect(() => {
     Promise.all([
@@ -932,16 +943,117 @@ export function ClientPresentationReportFeature(): React.JSX.Element {
     }
   };
 
+  const handleExportCsv = (): void => {
+    if (!selectedSurvey || questionCharts.length === 0) return;
+    const escapeCsv = (val: string | number): string =>
+      `"${String(val).replace(/"/g, '""')}"`;
+    const modeLabel = weightingMode === "ponderado" ? "Ponderado (Raking)" : "Bruto";
+    const headers = [
+      "Cenário",
+      "Tipo",
+      "Pergunta",
+      "Candidato / Opção",
+      "Partido / Legenda",
+      "Votos",
+      "Percentual (%)",
+      "Modo",
+    ];
+    const lines: string[] = [headers.map(escapeCsv).join(";")];
+    for (const q of questionCharts) {
+      for (const row of q.rows) {
+        lines.push(
+          [
+            q.cenarioNome,
+            q.cenarioTipo ?? "Geral",
+            q.questionText,
+            row.candidato,
+            row.partido,
+            row.votos,
+            row.pct.toFixed(2).replace(".", ","),
+            modeLabel,
+          ]
+            .map(escapeCsv)
+            .join(";"),
+        );
+      }
+    }
+    const bom = "\uFEFF";
+    const blob = new Blob([bom + lines.join("\r\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const slug = String(selectedSurvey.nome || "tabulacao").replace(/[^a-zA-Z0-9]+/g, "_");
+    a.href = url;
+    a.download = `Tabulacao_${slug}_${weightingMode}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMessage(`Arquivo Tabulacao_${slug}_${weightingMode}.csv exportado (UTF-8 BOM para Excel).`);
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "20px", color: colors.textPrimary }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "12px" }}>
         <div>
           <h2 style={{ margin: 0, fontSize: "20px" }}>Relatório de Apresentação para o Cliente</h2>
           <p style={{ margin: "4px 0 0", fontSize: "13px", color: colors.onSurfaceVariant }}>
-            Espelho fiel dos dados registrados no PostgreSQL para a pesquisa selecionada, sem dados simulados.
+            Espelho fiel dos dados registrados no PostgreSQL • Modo ativo: {weightingMode === "ponderado" ? "Ponderado (Raking)" : "Bruto"}.
           </p>
         </div>
-        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+          <div
+            data-testid="toggle-report-weighting-mode"
+            style={{
+              display: "inline-flex",
+              borderRadius: "8px",
+              border: `1px solid ${colors.borderSubtle}`,
+              backgroundColor: colors.surfaceContainerLow,
+              padding: "2px",
+              gap: "2px",
+            }}
+          >
+            {(["bruto", "ponderado"] as const).map((mode) => {
+              const active = weightingMode === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => handleSetWeightingMode(mode)}
+                  style={{
+                    padding: "6px 10px",
+                    borderRadius: "6px",
+                    border: "none",
+                    backgroundColor: active ? colors.primaryContainer : "transparent",
+                    color: active ? colors.onPrimary : colors.textMuted,
+                    fontSize: "11.5px",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {mode === "bruto" ? "Bruto" : "Ponderado (Raking)"}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            data-testid="btn-export-report-csv"
+            disabled={!selectedSurvey || questionCharts.length === 0}
+            onClick={handleExportCsv}
+            style={{
+              padding: "9px 14px",
+              borderRadius: "8px",
+              border: `1px solid ${colors.borderSubtle}`,
+              backgroundColor: colors.surfaceContainer,
+              color: colors.warningPastel,
+              fontWeight: 700,
+              fontSize: "12.5px",
+              cursor: selectedSurvey && questionCharts.length > 0 ? "pointer" : "not-allowed",
+              opacity: selectedSurvey && questionCharts.length > 0 ? 1 : 0.5,
+            }}
+          >
+            Exportar CSV / Excel
+          </button>
           <button
             type="button"
             disabled={!selectedSurvey || exporting}

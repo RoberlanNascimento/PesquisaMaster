@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { ClientCompanyRecord } from "../../lib/store";
 
 const INPUT_STYLE: React.CSSProperties = {
@@ -31,6 +31,12 @@ export function ClientCompanyForm({
   const [contactEmail, setContactEmail] = useState<string>("");
   const [cityUf, setCityUf] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!errorMsg) return;
+    const t = window.setTimeout(() => setErrorMsg(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [errorMsg]);
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>): void => {
     event.preventDefault();

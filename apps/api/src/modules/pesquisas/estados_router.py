@@ -5,10 +5,11 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db_session
-from src.modules.pesquisas.tenant_context import get_current_user
+from src.modules.pesquisas.tenant_context import get_current_user, require_tenant_context
 
 estados_router = APIRouter(
     prefix="/estados",
@@ -147,13 +148,24 @@ async def update_estado(
     return dict(updated._mapping)
 
 
-@estados_router.delete("/{id_estado}", summary="Remove estado")
+@estados_router.delete(
+    "/{id_estado}",
+    summary="Remove estado",
+    dependencies=[Depends(require_tenant_context)],
+)
 async def delete_estado(id_estado: int, session: DbSessionDep) -> dict[str, Any]:
-    res = await session.execute(
-        text("DELETE FROM geo_estados WHERE id_estado = :id RETURNING id_estado"), {"id": id_estado}
-    )
-    deleted = res.fetchone()
-    if not deleted:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Estado não encontrado.")
-    await session.commit()
+    try:
+        res = await session.execute(
+            text("DELETE FROM geo_estados WHERE id_estado = :id RETURNING id_estado"), {"id": id_estado}
+        )
+        deleted = res.fetchone()
+        if not deleted:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Estado não encontrado.")
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Não é possível excluir este estado pois existem municípios vinculados a ele.",
+        ) from exc
     return {"deleted": True, "id_estado": id_estado}

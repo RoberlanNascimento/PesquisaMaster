@@ -112,6 +112,18 @@ export function EleitoradoTseDialogModal({
 
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+
+  useEffect(() => {
+    if (!errorMsg) return;
+    const t = setTimeout(() => setErrorMsg(""), 3000);
+    return () => clearTimeout(t);
+  }, [errorMsg]);
+
+  useEffect(() => {
+    if (!successMsg) return;
+    const t = setTimeout(() => setSuccessMsg(""), 3000);
+    return () => clearTimeout(t);
+  }, [successMsg]);
   const [acquiring, setAcquiring] = useState(false);
   const [syncOverlay, setSyncOverlay] = useState<SyncOverlayState>(INITIAL_SYNC_OVERLAY);
   const [saving, setSaving] = useState(false);

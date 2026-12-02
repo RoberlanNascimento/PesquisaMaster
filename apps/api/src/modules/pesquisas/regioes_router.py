@@ -5,6 +5,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db_session
@@ -12,6 +13,7 @@ from src.modules.pesquisas.tenant_context import (
     TenantContext,
     get_current_user,
     get_tenant_context,
+    require_tenant_context,
 )
 
 regioes_router = APIRouter(
@@ -162,16 +164,27 @@ async def update_regiao(
     return dict(updated._mapping)
 
 
-@regioes_router.delete("/{id_regiao_zona}", summary="Remove região municipal")
+@regioes_router.delete(
+    "/{id_regiao_zona}",
+    summary="Remove região municipal",
+    dependencies=[Depends(require_tenant_context)],
+)
 async def delete_regiao(
     id_regiao_zona: int, session: DbSessionDep, tenant: TenantDep
 ) -> dict[str, Any]:
-    res = await session.execute(
-        text("DELETE FROM geo_regiao_zonas WHERE id_regiao_zona = :id AND id_organizacao = :tid RETURNING id_regiao_zona"),
-        {"id": id_regiao_zona, "tid": tenant.tenant_id},
-    )
-    deleted = res.fetchone()
-    if not deleted:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Região não encontrada.")
-    await session.commit()
+    try:
+        res = await session.execute(
+            text("DELETE FROM geo_regiao_zonas WHERE id_regiao_zona = :id AND id_organizacao = :tid RETURNING id_regiao_zona"),
+            {"id": id_regiao_zona, "tid": tenant.tenant_id},
+        )
+        deleted = res.fetchone()
+        if not deleted:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Região não encontrada.")
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Não é possível excluir esta região pois existem bairros vinculados a ela.",
+        ) from exc
     return {"deleted": True, "id_regiao_zona": id_regiao_zona}
