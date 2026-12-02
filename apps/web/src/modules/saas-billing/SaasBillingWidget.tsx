@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { confirmAction } from "../../components/ui/GlobalConfirmModal";
+import { useUiSessionStore } from "../../lib/store";
 import {
+  cancelSaasSubscription,
   checkoutSaasPlan,
   confirmSaasInvoicePayment,
   fetchSaasBillingOverview,
   saveSaasBillingProfile,
+  updateSaasPlanPrice,
 } from "./api";
 import type {
   BillingPaymentMethod,
@@ -71,6 +74,14 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
   const [loading, setLoading] = useState<boolean>(true);
   const [busyPlanCode, setBusyPlanCode] = useState<string | null>(null);
   const [busyInvoiceId, setBusyInvoiceId] = useState<number | null>(null);
+  const [cancellingSub, setCancellingSub] = useState<boolean>(false);
+  const [priceModalOpen, setPriceModalOpen] = useState<boolean>(false);
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, { price: string; surveys: string; interviews: string }>>({});
+  const [savingPriceCode, setSavingPriceCode] = useState<string | null>(null);
+  const currentUserRole = useUiSessionStore((s) => s.currentUser?.role ?? "");
+  const isSystemAdmin = ["master", "superadmin", "admin", "administrador"].includes(
+    currentUserRole.trim().toLowerCase(),
+  );
   const [savingProfile, setSavingProfile] = useState<boolean>(false);
   const [showProfileForm, setShowProfileForm] = useState<boolean>(false);
   const [profileForm, setProfileForm] = useState<SaasBillingProfile>(EMPTY_PROFILE);
@@ -152,11 +163,24 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
   }, [loadOverview]);
 
   const handleCheckout = async (plan: SaasPlan): Promise<void> => {
+    const activeSubNow = overview?.subscription;
+    const isExpiredNow =
+      activeSubNow?.billing_type?.toUpperCase() !== "CREDIT_CARD" &&
+      activeSubNow?.current_period_end != null &&
+      new Date(activeSubNow.current_period_end).getTime() < Date.now();
+    const hasActivePlan = activeSubNow?.status?.toLowerCase() === "ativa" && !isExpiredNow;
+    const currentPlanNow = overview?.plans.find((p) => p.code === activeSubNow?.plan_code);
+    const currentPlanName = currentPlanNow?.name ?? activeSubNow?.plan_code?.toUpperCase() ?? "Atual";
+
     const ok = await confirmAction({
-      title: `Assinar plano ${plan.name}`,
-      message: `Deseja ativar o plano "${plan.name}" (${formatBrl(plan.price_brl)}/mês) com forma de pagamento ${billingType}? Uma nova fatura será gerada no banco de dados.`,
-      confirmLabel: "Confirmar & Gerar Fatura",
-      variant: "info",
+      title: hasActivePlan
+        ? `Atenção: Substituir plano atual por ${plan.name}`
+        : `Assinar plano ${plan.name}`,
+      message: hasActivePlan
+        ? `ATENÇÃO: Você já possui o plano "${currentPlanName}" ativo.\n\nAo confirmar esta contratação, o seu plano atual será CANCELADO e substituído pelo novo plano "${plan.name}" (${formatBrl(plan.price_brl)}/mês • ${billingType}) assim que o pagamento for confirmado.\n\nDeseja continuar e gerar a fatura?`
+        : `Deseja gerar a fatura do plano "${plan.name}" (${formatBrl(plan.price_brl)}/mês) com forma de pagamento ${billingType}? O plano será ativado após a confirmação do pagamento.`,
+      confirmLabel: hasActivePlan ? "Confirmar Substituição & Gerar Fatura" : "Confirmar & Gerar Fatura",
+      variant: hasActivePlan ? "warning" : "info",
     });
     if (!ok) return;
 
@@ -169,7 +193,7 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
       await loadOverview();
       setFeedback({
         type: "success",
-        text: `Plano "${plan.name}" ativado! Fatura ${result.invoice.invoice_number} gerada no banco de dados (${result.mode === "asaas" ? "Asaas" : "PostgreSQL"}).`,
+        text: `Fatura ${result.invoice.invoice_number} gerada para o plano "${plan.name}" (${result.mode === "asaas" ? "Asaas" : "PostgreSQL"}) — aguardando confirmação de pagamento.`,
       });
     } catch (err) {
       setFeedback({
@@ -181,12 +205,117 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
     }
   };
 
-  const handleConfirmPayment = async (inv: SaasInvoice): Promise<void> => {
+  const handleCancelSubscription = async (): Promise<void> => {
+    const validUntil = formatDateBr(overview?.subscription?.current_period_end ?? "");
     const ok = await confirmAction({
-      title: "Confirmar pagamento da fatura",
-      message: `Confirmar o recebimento da fatura ${inv.invoice_number} (${formatBrl(inv.amount_brl)})?`,
-      confirmLabel: "Confirmar Pagamento",
-      variant: "success",
+      title: "Cancelar assinatura do plano",
+      message: `Tem certeza que deseja cancelar a assinatura atual? Você continuará podendo utilizar o sistema normalmente até o fim do prazo já pago (${validUntil}).`,
+      confirmLabel: "Confirmar Cancelamento",
+      variant: "danger",
+    });
+    if (!ok) return;
+
+    setCancellingSub(true);
+    try {
+      await cancelSaasSubscription(apiBaseUrl);
+      await loadOverview();
+      setFeedback({
+        type: "success",
+        text: `Assinatura cancelada. Você ainda pode utilizar o sistema até ${validUntil}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Falha ao cancelar assinatura.",
+      });
+    } finally {
+      setCancellingSub(false);
+    }
+  };
+
+  const openPriceModal = (): void => {
+    const drafts: Record<string, { price: string; surveys: string; interviews: string }> = {};
+    for (const p of overview?.plans ?? []) {
+      drafts[p.code] = {
+        price: String(p.price_brl),
+        surveys: String(p.max_active_surveys),
+        interviews: String(p.max_interviews_month),
+      };
+    }
+    setPriceDrafts(drafts);
+    setPriceModalOpen(true);
+  };
+
+  const handleSavePlanPrice = async (plan: SaasPlan): Promise<void> => {
+    const draft = priceDrafts[plan.code];
+    if (!draft) return;
+    const numericPrice = Number(draft.price.replace(",", "."));
+    const numericSurveys = Number.parseInt(draft.surveys, 10);
+    const numericInterviews = Number.parseInt(draft.interviews, 10);
+    if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
+      setFeedback({ type: "error", text: "Informe um preço mensal válido maior que zero." });
+      return;
+    }
+
+    const ok = await confirmAction({
+      title: `Reajustar preço — ${plan.name}`,
+      message: `Confirmar o novo valor mensal de ${formatBrl(numericPrice)} para o plano "${plan.name}" no PostgreSQL?\n\nO novo valor será aplicado imediatamente às próximas contratações e renovações.`,
+      confirmLabel: "Salvar Reajuste",
+      variant: "warning",
+    });
+    if (!ok) return;
+
+    setSavingPriceCode(plan.code);
+    try {
+      await updateSaasPlanPrice(
+        plan.code,
+        {
+          price_brl: numericPrice,
+          max_active_surveys: Number.isFinite(numericSurveys) && numericSurveys >= 1 ? numericSurveys : undefined,
+          max_interviews_month:
+            Number.isFinite(numericInterviews) && numericInterviews >= 100 ? numericInterviews : undefined,
+        },
+        apiBaseUrl,
+      );
+      await loadOverview();
+      setFeedback({
+        type: "success",
+        text: `Preço do plano "${plan.name}" reajustado para ${formatBrl(numericPrice)}/mês no banco de dados.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Erro ao reajustar preço do plano.",
+      });
+    } finally {
+      setSavingPriceCode(null);
+    }
+  };
+
+  const handleConfirmPayment = async (inv: SaasInvoice): Promise<void> => {
+    const activeSubNow = overview?.subscription;
+    const isExpiredNow =
+      activeSubNow?.billing_type?.toUpperCase() !== "CREDIT_CARD" &&
+      activeSubNow?.current_period_end != null &&
+      new Date(activeSubNow.current_period_end).getTime() < Date.now();
+    const hasActivePlan = activeSubNow?.status?.toLowerCase() === "ativa" && !isExpiredNow;
+    const isPlanChange = hasActivePlan && activeSubNow?.plan_code !== inv.plan_code;
+    const currentPlanName =
+      overview?.plans.find((p) => p.code === activeSubNow?.plan_code)?.name ??
+      activeSubNow?.plan_code?.toUpperCase() ??
+      "Atual";
+    const targetPlanName =
+      overview?.plans.find((p) => p.code === inv.plan_code)?.name ?? inv.plan_code.toUpperCase();
+
+    const ok = await confirmAction({
+      title: isPlanChange
+        ? "Atenção: Confirmar pagamento e trocar de plano"
+        : "Confirmar pagamento da fatura",
+      message: isPlanChange
+        ? `ATENÇÃO: Já existe o plano "${currentPlanName}" contratado e ativo.\n\nAo confirmar o recebimento da fatura ${inv.invoice_number} (${formatBrl(inv.amount_brl)}), o plano atual será CANCELADO e substituído imediatamente pelo plano "${targetPlanName}".\n\nDeseja confirmar o pagamento?`
+        : `Confirmar o recebimento da fatura ${inv.invoice_number} (${formatBrl(inv.amount_brl)})?`,
+      confirmLabel: isPlanChange ? "Confirmar Pagamento & Trocar Plano" : "Confirmar Pagamento",
+      variant: isPlanChange ? "warning" : "success",
     });
     if (!ok) return;
 
@@ -279,6 +408,49 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
               Vigência: {formatDateBr(activeSub.current_period_start)} até {formatDateBr(activeSub.current_period_end)} •
               Gateway: {overview?.gateway_configured ? "Asaas Conectado" : "PostgreSQL / Sandbox Local"}
             </div>
+            {(activeSub.status?.toLowerCase() === "ativa" || isSystemAdmin) && (
+              <div style={{ marginTop: "10px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                {activeSub.status?.toLowerCase() === "ativa" && (
+                  <button
+                    type="button"
+                    data-testid="btn-cancel-subscription"
+                    disabled={cancellingSub}
+                    onClick={() => void handleCancelSubscription()}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: "8px",
+                      border: "1px solid rgba(242, 139, 130, 0.45)",
+                      backgroundColor: "rgba(242, 139, 130, 0.12)",
+                      color: "#f28b82",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      cursor: cancellingSub ? "wait" : "pointer",
+                    }}
+                  >
+                    {cancellingSub ? "Cancelando..." : "Cancelar Assinatura"}
+                  </button>
+                )}
+                {isSystemAdmin && (
+                  <button
+                    type="button"
+                    data-testid="btn-open-price-adjustment"
+                    onClick={openPriceModal}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: "8px",
+                      border: "1px solid rgba(253, 226, 147, 0.45)",
+                      backgroundColor: "rgba(253, 226, 147, 0.14)",
+                      color: "#fde293",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Reajustar Preços dos Planos
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
@@ -556,8 +728,18 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
       {/* Grade de Planos Reais do Banco de Dados */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "14px" }}>
         {(overview?.plans ?? []).map((plan) => {
+          const isExpired =
+            activeSub?.billing_type?.toUpperCase() !== "CREDIT_CARD" &&
+            activeSub?.current_period_end != null &&
+            new Date(activeSub.current_period_end).getTime() < Date.now();
+          const isSubActive = activeSub?.status?.toLowerCase() === "ativa" && !isExpired;
           const isCurrent = activeSub?.plan_code === plan.code;
           const isBusy = busyPlanCode === plan.code;
+          const pendingInvoiceForPlan = (overview?.invoices ?? []).find(
+            (inv) => inv.status?.toLowerCase() === "pendente" && inv.plan_code === plan.code,
+          );
+          const isPendingPlan = Boolean(pendingInvoiceForPlan);
+          const isDisabled = isBusy || (isCurrent && isSubActive);
           return (
             <div
               key={plan.code}
@@ -576,7 +758,33 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
                   <h4 style={{ margin: 0, fontSize: "15px", fontWeight: 700, color: "#e5e2e1" }}>{plan.name}</h4>
-                  {plan.is_popular && (
+                  {isCurrent && isSubActive ? (
+                    <span
+                      style={{
+                        fontSize: "10px",
+                        fontWeight: 700,
+                        padding: "2px 8px",
+                        borderRadius: "9999px",
+                        backgroundColor: "rgba(129, 201, 149, 0.16)",
+                        color: "#81c995",
+                      }}
+                    >
+                      PLANO ATIVO
+                    </span>
+                  ) : isPendingPlan ? (
+                    <span
+                      style={{
+                        fontSize: "10px",
+                        fontWeight: 700,
+                        padding: "2px 8px",
+                        borderRadius: "9999px",
+                        backgroundColor: "rgba(253, 226, 147, 0.16)",
+                        color: "#fde293",
+                      }}
+                    >
+                      AGUARDANDO PAGAMENTO
+                    </span>
+                  ) : plan.is_popular ? (
                     <span
                       style={{
                         fontSize: "10px",
@@ -589,7 +797,7 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
                     >
                       POPULAR
                     </span>
-                  )}
+                  ) : null}
                 </div>
                 <div style={{ fontSize: "22px", fontWeight: 800, color: "#8ab4f8", margin: "8px 0 4px" }}>
                   {formatBrl(plan.price_brl)}
@@ -610,24 +818,25 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
               <button
                 type="button"
                 data-testid={`btn-select-plan-${plan.code}`}
-                disabled={isBusy}
+                disabled={isDisabled}
                 onClick={() => void handleCheckout(plan)}
                 style={{
                   width: "100%",
                   padding: "9px 14px",
                   borderRadius: "10px",
-                  border: isCurrent ? "1px solid #8ab4f8" : "none",
-                  backgroundColor: isCurrent ? "transparent" : "#8ab4f8",
-                  color: isCurrent ? "#8ab4f8" : "#003061",
+                  border: isDisabled ? "1px solid #424750" : "none",
+                  backgroundColor: isDisabled ? "#2a2a2a" : "#8ab4f8",
+                  color: isDisabled ? "#9aa0a6" : "#003061",
                   fontSize: "13px",
                   fontWeight: 700,
-                  cursor: isBusy ? "wait" : "pointer",
+                  cursor: isBusy ? "wait" : isDisabled ? "not-allowed" : "pointer",
+                  opacity: isDisabled ? 0.65 : 1,
                 }}
               >
                 {isBusy
                   ? "Processando..."
-                  : isCurrent
-                    ? "Renovar / Gerar Nova Fatura"
+                  : isCurrent && isSubActive
+                    ? "Plano Atual Ativo"
                     : "Assinar este Plano"}
               </button>
             </div>
@@ -666,7 +875,9 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
             </thead>
             <tbody>
               {(overview?.invoices ?? []).map((inv) => {
-                const isPaid = inv.status.toLowerCase() === "paga";
+                const st = inv.status.toLowerCase();
+                const isPaid = st === "paga";
+                const isPending = st === "pendente";
                 return (
                   <tr key={inv.id_invoice} style={{ borderBottom: "1px solid #2b2c2d" }}>
                     <td style={{ padding: "8px 6px", fontFamily: "monospace" }}>{inv.invoice_number}</td>
@@ -683,8 +894,10 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
                           borderRadius: "9999px",
                           backgroundColor: isPaid
                             ? "rgba(129, 201, 149, 0.16)"
-                            : "rgba(253, 226, 147, 0.16)",
-                          color: isPaid ? "#81c995" : "#fde293",
+                            : isPending
+                              ? "rgba(253, 226, 147, 0.16)"
+                              : "rgba(242, 139, 130, 0.14)",
+                          color: isPaid ? "#81c995" : isPending ? "#fde293" : "#f28b82",
                           textTransform: "uppercase",
                         }}
                       >
@@ -693,7 +906,7 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
                     </td>
                     <td style={{ padding: "8px 6px", textAlign: "right" }}>
                       <div style={{ display: "inline-flex", gap: "6px" }}>
-                        {inv.payment_url && (
+                        {inv.payment_url && isPending && (
                           <a
                             href={inv.payment_url}
                             target="_blank"
@@ -711,7 +924,7 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
                             Abrir Fatura
                           </a>
                         )}
-                        {!isPaid && (
+                        {isPending && (
                           <button
                             type="button"
                             disabled={busyInvoiceId === inv.id_invoice}
@@ -737,6 +950,166 @@ export function SaasBillingWidget({ apiBaseUrl }: SaasBillingWidgetProps): React
               })}
             </tbody>
           </table>
+        )}
+        {/* Modal de Reajuste de Preços dos Planos (Admin/Master) */}
+        {priceModalOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Reajuste de Preços dos Planos SaaS"
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 9990,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: "rgba(14, 14, 14, 0.78)",
+              backdropFilter: "blur(3px)",
+              padding: "16px",
+            }}
+          >
+            <div
+              style={{
+                width: "680px",
+                maxWidth: "96vw",
+                maxHeight: "90vh",
+                overflowY: "auto",
+                backgroundColor: "#1b1c1d",
+                border: "1px solid #424750",
+                borderRadius: "16px",
+                padding: "22px",
+                boxShadow: "0 16px 40px rgba(0, 0, 0, 0.55)",
+                display: "flex",
+                flexDirection: "column",
+                gap: "16px",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px" }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: "17px", fontWeight: 700, color: "#f1f3f4" }}>
+                    Reajuste de Preços e Limites dos Planos
+                  </h3>
+                  <p style={{ margin: "4px 0 0", fontSize: "12.5px", color: "#cbd5e1" }}>
+                    Altere os valores diretamente no PostgreSQL (`public.saas_plans`). Apenas administradores Master podem gravar reajustes.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPriceModalOpen(false)}
+                  style={{
+                    padding: "6px 12px",
+                    borderRadius: "8px",
+                    border: "1px solid #424750",
+                    backgroundColor: "#2a2a2a",
+                    color: "#f1f3f4",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  Fechar
+                </button>
+              </div>
+
+              <div style={{ display: "grid", gap: "12px" }}>
+                {(overview?.plans ?? []).map((plan) => {
+                  const draft = priceDrafts[plan.code] ?? {
+                    price: String(plan.price_brl),
+                    surveys: String(plan.max_active_surveys),
+                    interviews: String(plan.max_interviews_month),
+                  };
+                  const isSaving = savingPriceCode === plan.code;
+                  return (
+                    <div
+                      key={plan.code}
+                      style={{
+                        padding: "14px",
+                        borderRadius: "12px",
+                        backgroundColor: "#202124",
+                        border: "1px solid #353535",
+                        display: "grid",
+                        gridTemplateColumns: "1.4fr 1fr 0.9fr 1fr auto",
+                        gap: "10px",
+                        alignItems: "end",
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: "13.5px", fontWeight: 700, color: "#f1f3f4" }}>{plan.name}</div>
+                        <div style={{ fontSize: "11px", color: "#9aa0a6" }}>
+                          Código: <code>{plan.code}</code> • Atual: {formatBrl(plan.price_brl)}
+                        </div>
+                      </div>
+                      <div>
+                        <label style={FIELD_LABEL_STYLE}>Preço (R$/mês)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="1"
+                          value={draft.price}
+                          onChange={(e) =>
+                            setPriceDrafts((prev) => ({
+                              ...prev,
+                              [plan.code]: { ...draft, price: e.target.value },
+                            }))
+                          }
+                          style={FIELD_INPUT_STYLE}
+                        />
+                      </div>
+                      <div>
+                        <label style={FIELD_LABEL_STYLE}>Pesquisas</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={draft.surveys}
+                          onChange={(e) =>
+                            setPriceDrafts((prev) => ({
+                              ...prev,
+                              [plan.code]: { ...draft, surveys: e.target.value },
+                            }))
+                          }
+                          style={FIELD_INPUT_STYLE}
+                        />
+                      </div>
+                      <div>
+                        <label style={FIELD_LABEL_STYLE}>Entrevistas/mês</label>
+                        <input
+                          type="number"
+                          min="100"
+                          value={draft.interviews}
+                          onChange={(e) =>
+                            setPriceDrafts((prev) => ({
+                              ...prev,
+                              [plan.code]: { ...draft, interviews: e.target.value },
+                            }))
+                          }
+                          style={FIELD_INPUT_STYLE}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => void handleSavePlanPrice(plan)}
+                        style={{
+                          padding: "8px 12px",
+                          borderRadius: "8px",
+                          border: "none",
+                          backgroundColor: "#fde293",
+                          color: "#332200",
+                          fontSize: "12px",
+                          fontWeight: 700,
+                          cursor: isSaving ? "wait" : "pointer",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {isSaving ? "Salvando..." : "Salvar"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         )}
       </div>
     </div>

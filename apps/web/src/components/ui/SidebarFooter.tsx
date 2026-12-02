@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { API_BASE_URL } from "../../lib/apiBase";
 import { NOCTURNE_TOKENS } from "../../lib/designTokens";
 import { useUiSessionStore, type ActiveTab } from "../../lib/store";
 import {
@@ -52,7 +53,7 @@ export function SidebarFooter({
 
     const uid = currentUser?.id;
     if (uid && /^\d+$/.test(uid)) {
-      setUserPhotoUrl(`http://127.0.0.1:8000/api/v1/pesquisas-tabelas/usuarios/${uid}/foto/view`);
+      setUserPhotoUrl(`${API_BASE_URL}/api/v1/pesquisas-tabelas/usuarios/${uid}/foto/view`);
     } else {
       setUserPhotoUrl(null);
     }
@@ -74,7 +75,7 @@ export function SidebarFooter({
   useEffect(() => {
     const token = typeof window !== "undefined" ? localStorage.getItem("pm_auth_token") : null;
     if (!token) return;
-    fetch("http://127.0.0.1:8000/api/v1/auth/me", {
+    fetch(`${API_BASE_URL}/api/v1/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((res) => (res.ok ? res.json() : null))

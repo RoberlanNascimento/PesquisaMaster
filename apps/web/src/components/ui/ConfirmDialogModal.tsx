@@ -94,7 +94,15 @@ export function ConfirmDialogModal({
         <h3 style={{ margin: 0, fontSize: "18px", fontWeight: 600, color: colors.textPrimary }}>
           {title}
         </h3>
-        <p style={{ margin: 0, fontSize: "14px", color: colors.textMuted, lineHeight: 1.5 }}>
+        <p
+          style={{
+            margin: 0,
+            fontSize: "14.5px",
+            color: colors.textPrimary,
+            lineHeight: 1.6,
+            whiteSpace: "pre-line",
+          }}
+        >
           {message}
         </p>
 

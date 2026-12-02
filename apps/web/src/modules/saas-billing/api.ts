@@ -100,3 +100,45 @@ export async function confirmSaasInvoicePayment(
   }
   return data as { status: string; invoice_number: string; invoice_status: string };
 }
+
+export async function cancelSaasSubscription(
+  apiBaseUrl?: string,
+): Promise<{ status: string; subscription_status: string; valid_until: string }> {
+  const res = await fetch(resolveEndpoint(apiBaseUrl, "/cancel-subscription"), {
+    method: "POST",
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new Error(
+      typeof data.detail === "string"
+        ? data.detail
+        : `Erro ao cancelar assinatura (HTTP ${res.status}).`,
+    );
+  }
+  return data as { status: string; subscription_status: string; valid_until: string };
+}
+
+export async function updateSaasPlanPrice(
+  planCode: string,
+  payload: {
+    price_brl: number;
+    name?: string;
+    max_active_surveys?: number;
+    max_interviews_month?: number;
+  },
+  apiBaseUrl?: string,
+): Promise<void> {
+  const res = await fetch(resolveEndpoint(apiBaseUrl, `/plans/${encodeURIComponent(planCode)}/price`), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new Error(
+      typeof data.detail === "string"
+        ? data.detail
+        : `Erro ao reajustar preço do plano (HTTP ${res.status}).`,
+    );
+  }
+}

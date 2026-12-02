@@ -116,3 +116,10 @@ class SaasCheckoutRequest(BaseModel):
     plan_code: str = Field(..., min_length=2, max_length=40)
     billing_type: str = Field(default="PIX", min_length=2, max_length=40)
     payment_type_code: str = Field(default="RECORRENTE_MENSAL", min_length=2, max_length=40)
+
+
+class SaasPlanPriceUpdateIn(BaseModel):
+    price_brl: float = Field(..., gt=0, description="Novo preço mensal do plano em reais (BRL)")
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    max_active_surveys: int | None = Field(default=None, ge=1)
+    max_interviews_month: int | None = Field(default=None, ge=100)

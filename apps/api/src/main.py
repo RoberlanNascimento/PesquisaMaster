@@ -17,6 +17,7 @@ from src.modules.pesquisas.auth_router import auth_router as db_auth_router
 from src.modules.pesquisas.bairros_router import bairros_router
 from src.modules.pesquisas.billing_router import billing_router
 from src.modules.saas_billing import saas_billing_router
+from src.modules.saas_billing.admin_router import saas_billing_admin_router
 from src.modules.pesquisas.campo_operacoes_router import campo_operacoes_router
 from src.modules.pesquisas.estados_router import estados_router
 from src.modules.pesquisas.integracoes_router import integracao_router
@@ -64,23 +65,26 @@ def create_app() -> FastAPI:
     configure_logging()
     settings = get_settings()
 
+    is_prod = settings.environment == "production"
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
-        docs_url="/docs",
-        redoc_url="/redoc",
-        openapi_url="/openapi.json",
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
     )
+
+    allowed_origins = [
+        origin.strip()
+        for origin in settings.cors_origins.split(",")
+        if origin.strip()
+    ]
 
     app.add_middleware(CorrelationIdMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-            "http://localhost:3000",
-        ],
+        allow_origins=allowed_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -95,6 +99,7 @@ def create_app() -> FastAPI:
     app.include_router(organizacoes_router, prefix=settings.api_v1_prefix)
     app.include_router(billing_router, prefix=settings.api_v1_prefix)
     app.include_router(saas_billing_router, prefix=settings.api_v1_prefix)
+    app.include_router(saas_billing_admin_router)
     app.include_router(profissionais_router, prefix=settings.api_v1_prefix)
     app.include_router(db_auth_router, prefix=settings.api_v1_prefix)
     app.include_router(db_auth_router)

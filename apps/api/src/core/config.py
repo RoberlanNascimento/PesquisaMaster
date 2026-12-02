@@ -3,8 +3,11 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEFAULT_JWT_SECRET = "dev-only-secret-key-change-in-production-at-least-32-chars"
+_DEFAULT_HMAC_SECRET = "dev-only-hmac-field-secret-change-in-production-32-chars"
 
 
 class Settings(BaseSettings):
@@ -22,6 +25,7 @@ class Settings(BaseSettings):
     environment: Literal["development", "staging", "production", "test"] = "development"
     ENV: str = "development"
     PUBLIC_API_URL: str = "http://127.0.0.1:8000"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
 
@@ -31,13 +35,13 @@ class Settings(BaseSettings):
     redis_url: str = Field(default="redis://localhost:6379/0")
 
     jwt_secret_key: str = Field(
-        default="dev-only-secret-key-change-in-production-at-least-32-chars",
+        default=_DEFAULT_JWT_SECRET,
         min_length=32,
     )
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 30
     hmac_field_secret: str = Field(
-        default="dev-only-hmac-field-secret-change-in-production-32-chars",
+        default=_DEFAULT_HMAC_SECRET,
         min_length=32,
     )
 
@@ -52,6 +56,21 @@ class Settings(BaseSettings):
     ASAAS_API_KEY: str | None = None
     ASAAS_API_URL: str = "https://sandbox.asaas.com/api/v3"
     ASAAS_WEBHOOK_TOKEN: str | None = None
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        """Impede inicialização em produção com segredos padrão de desenvolvimento."""
+        is_prod = self.environment == "production" or self.ENV.strip().lower() == "production"
+        if is_prod:
+            if self.jwt_secret_key == _DEFAULT_JWT_SECRET:
+                raise ValueError(
+                    "jwt_secret_key não pode usar o valor padrão de desenvolvimento em produção."
+                )
+            if self.hmac_field_secret == _DEFAULT_HMAC_SECRET:
+                raise ValueError(
+                    "hmac_field_secret não pode usar o valor padrão de desenvolvimento em produção."
+                )
+        return self
 
 
 @lru_cache

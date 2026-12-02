@@ -29,3 +29,25 @@ Toda exceção de domínio (`DomainError`) ou falha de validação deve retornar
   "correlation_id": "00000000-0000-0000-0000-000000000000"
 }
 ```
+
+## 4. Parâmetros Obrigatórios de Arquitetura (Multi-Tenant, RBAC, Campo, Billing e Relatórios)
+Estes invariantes são obrigatórios em qualquer nova rota, tela ou refatoração:
+
+1. **Isolamento Multi-Tenant Estrito:**
+   - Todo endpoint de negócio DEVE depender de `get_current_user` / `get_tenant_context` (sem fallback silencioso para `tenant_id=1`).
+   - Toda consulta, alteração ou exclusão em tabelas multi-tenant (`pesq_*`, `form_*`, `campo_*`, `sys_*`, `saas_*`) DEVE filtrar explicitamente por `id_organizacao = :tid` e retornar `404` quando o recurso não pertencer ao tenant.
+   - Evolução obrigatória (P1): ativar `get_tenant_db_session` (RLS PostgreSQL via `app.current_tenant_id`) em todas as rotas de `pesquisas/*`.
+2. **RBAC Estrito por Cargo:**
+   - Permissões administrativas (`PUT /rbac/*`, `POST /invoices/{id}/confirm-payment`, gestão de tenants) devem exigir `require_roles("master", "superadmin")` exclusivamente pelo campo `cargo` (nunca por substring no e-mail).
+   - Operações sensíveis de pesquisa (`PATCH /bloqueio`, `PATCH /sessoes/{id}/auditoria`, `DELETE /usuarios/{id}`) devem exigir `require_roles(...)` compatível.
+3. **Integridade de Amostragem, Formulários e Campo:**
+   - `percentual_meta` em `pesq_amostras_cotas` representa o percentual da célula sobre `tamanho_amostral` (`soma = 100%` por dimensão), nunca o percentual bruto repetido por bairro.
+   - Após a 1ª entrevista coletada ou lacre (`is_bloqueada = true`), alterações estruturais destrutivas no formulário/pesquisa devem ser bloqueadas (`409 Conflict`).
+   - Novas entrevistas entram sempre com `status_auditoria = 'pendente'`, exigem `client_uuid` (idempotência) e **nunca** executam DDL (`ALTER TABLE`) em rotas quentes de coleta.
+   - Reprovação/expurgo na homologação deve ajustar `quantidade_coletada` nas cotas correspondentes.
+4. **Faturamento SaaS (Billing & Webhooks):**
+   - `POST /checkout` cria fatura `pendente` e **nunca** ativa/faz upgrade do plano antes da confirmação de pagamento.
+   - Webhooks externos (`POST .../webhook/asaas`) devem validar obrigatoriamente `ASAAS_WEBHOOK_TOKEN` (rejeitando `503` se não configurado ou `401` se inválido).
+5. **Origem 100% Banco de Dados & URLs de Ambiente:**
+   - Relatórios e painéis comerciais devem consumir estritamente dados do PostgreSQL (sem dados mockados expostos no menu comercial) e unificar ponderação Raking (`peso_amostral`) entre Tabulação TSE, Dashboard e Relatório do Cliente.
+   - Proibido hardcode de `http://127.0.0.1:8000` em código de produção: usar `API_BASE_URL` (`apps/web/src/lib/apiBase.ts`) no frontend e `PUBLIC_API_URL` no backend.

@@ -1,6 +1,7 @@
 """Rotas HTTP REST para o banco de dados PostgreSQL 'pesquisas'."""
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -127,6 +128,53 @@ async def get_pesquisa(
 async def create_pesquisa(
     payload: PesquisaCreate, session: DbSessionDep, tenant: TenantDep
 ) -> PesquisaDbModel:
+    # Bloqueia criação de novas pesquisas se não houver assinatura válida ou se estiver vencida
+    sub_table_res = await session.execute(
+        text("SELECT to_regclass('public.saas_subscriptions') IS NOT NULL")
+    )
+    if bool(sub_table_res.scalar()):
+        sub_res = await session.execute(
+            text(
+                """
+                SELECT status, billing_type, current_period_end
+                FROM public.saas_subscriptions
+                WHERE tenant_id = :tid
+                LIMIT 1
+                """
+            ),
+            {"tid": tenant.tenant_id},
+        )
+        sub_row = sub_res.mappings().first()
+        if not sub_row:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="É necessário possuir uma assinatura ativa para criar novas pesquisas.",
+            )
+        sub_status = str(sub_row["status"] or "").strip().lower()
+        sub_billing = str(sub_row["billing_type"] or "").strip().upper()
+        period_end = sub_row["current_period_end"]
+        now_utc = datetime.now(UTC)
+        period_expired = False
+        if isinstance(period_end, datetime):
+            period_end_utc = period_end if period_end.tzinfo else period_end.replace(tzinfo=UTC)
+            period_expired = period_end_utc < now_utc
+
+        if sub_status in {"vencida", "suspensa", "inativa"}:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Sua assinatura está vencida ou inativa. Assine ou renove um plano para criar novas pesquisas.",
+            )
+        if sub_status == "cancelada" and period_expired:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="O prazo pago da sua assinatura cancelada expirou. Assine um novo plano para criar novas pesquisas.",
+            )
+        if sub_status == "ativa" and sub_billing != "CREDIT_CARD" and period_expired:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Sua assinatura venceu por falta de pagamento. Assine ou renove um plano para criar novas pesquisas.",
+            )
+
     lim_res = await session.execute(
         text("SELECT limite_pesquisas_ativas FROM public.sys_organizacoes WHERE id_organizacao = :tid"),
         {"tid": tenant.tenant_id},

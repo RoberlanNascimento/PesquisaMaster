@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { API_BASE_URL } from "../../lib/apiBase";
 import { NOCTURNE_TOKENS } from "../../lib/designTokens";
 
 interface LoginScreenProps {
@@ -30,7 +31,7 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps): React.JSX.Ele
     setError(null);
     setLoading(true);
     try {
-      const res = await fetch("http://127.0.0.1:8000/auth/login", {
+      const res = await fetch(`${API_BASE_URL}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",
@@ -46,7 +47,7 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps): React.JSX.Ele
       }
       onLoginSuccess(data.user);
     } catch {
-      setError("Não foi possível conectar ao servidor de autenticação (http://127.0.0.1:8000).");
+      setError(`Não foi possível conectar ao servidor de autenticação (${API_BASE_URL}).`);
     } finally {
       setLoading(false);
     }

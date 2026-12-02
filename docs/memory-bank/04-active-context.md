@@ -97,6 +97,15 @@
   - **UX Corporativa & Infraestrutura Docker (`GlobalConfirmModal.tsx`, `apps/api/Dockerfile`, `apps/web/Dockerfile`, `docker-compose.yml`):**
     - Serviço global de confirmação (`confirmAction`) em todos os botões de Salvar/Excluir; alertas/toasts padronizados com auto-dismiss de `3000ms` em todas as telas; stack completa (`db`, `redis`, `api`, `web`) pronta para `docker compose up --build`.
 
-## 3. Próximos Passos Imediatos
-- **Go-Live em Servidor de Produção:** configurar domínio + HTTPS (Caddy/Traefik/Cloudflare), preencher `ASAAS_API_KEY` / `ASAAS_WEBHOOK_TOKEN` e segredos de produção no `.env`, ativar backup automático diário do PostgreSQL no GCS, implementar fluxo *"Esqueci minha senha"* (SMTP/Resend) e registro de aceite de Termos/LGPD no primeiro acesso.
+## 3. Próximos Passos Imediatos (Status Atual: **GO CONDICIONAL** após fechamento dos 5 P0)
+- **Bloqueadores P0 Sanados (02/12):**
+  - Removida escalação Master por e-mail (`tenant_context.py`); RBAC estrito em `/rbac/*`, `/confirm-payment`, `/bloqueio`, `/auditoria` e `DELETE /usuarios/*`.
+  - Isolamento multi-tenant (`id_organizacao = :tid`) fechado em `campo_operacoes_router.py` (`/logs-autenticacao`, `/apresentacao-dados`), `questionarios_db_router.py` (17 rotas de escrita/exclusão) e `amostragem_router.py`; DDL removido da rota quente `POST /entrevistas`.
+  - Billing blindado: `POST /checkout` mantém fatura `pendente`, `confirm-payment` restrito a `master`/`superadmin`, webhook Asaas exige `ASAAS_WEBHOOK_TOKEN` (`503`/`401`).
+  - Infra & Frontend: `apps/api/Dockerfile` corrigido (`migrations/`), `CORS_ORIGINS` + trava de segredos default em `production` + `/docs` desabilitado em prod; URLs `127.0.0.1:8000` em `<img>` migradas para `API_BASE_URL` (`apiBase.ts`).
+- **Backlog P1/P2 para Escala Comercial Completa:**
+  1. **Higiene de Repositório & Go-Live:** remover `.env` e `backup_db/*.sql/.backup` do rastreamento Git, configurar HTTPS + segredos reais e backup automático diário do PostgreSQL (PITR/GCS).
+  2. **Relatórios & Exportações:** aplicar `peso_amostral` (seletor Bruto/Ponderado) no Dashboard e Relatório do Cliente; implementar exportação real **XLSX** e **PPTX** (e PDF server-side).
+  3. **Campo Offline & Formulário Avançado:** cache offline dos questionários no Service Worker/IndexedDB, persistência de Skip Logic e registro da ordem do rodízio de disco por entrevista, e recálculo de todas as dimensões de cota na homologação.
+  4. **SaaS & Qualidade:** fluxo *"Esqueci minha senha"* (SMTP/Resend), enforcement de `limite_entrevistas_mes`, rate-limit distribuído em Redis, ativação de RLS (`get_tenant_db_session`) e cobertura de testes automatizados (`pytest`) nos routers ativos (`pesquisas/*` e `saas_billing/*`).
 - Todas as 36 tabelas físicas do banco de dados (`sys_*`, `geo_*`, `form_*`, `pesq_*`, `campo_*`) e os 6 Pilares de Domínio (`01-project-brief.md`) possuem telas dedicadas, rotas no roteador do cliente, endpoints backend assíncronos e itens nos menus de navegação (`PRIMARY_NAV_ITEMS` e `SidebarSettingsDropdown.tsx`).

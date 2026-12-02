@@ -26,6 +26,7 @@ from src.modules.saas_billing.schemas import (
     SaasPaymentMethodOut,
     SaasPaymentTypeOut,
     SaasPlanOut,
+    SaasPlanPriceUpdateIn,
     SaasSubscriptionOut,
 )
 
@@ -33,6 +34,7 @@ saas_billing_router = APIRouter(prefix="/saas-billing", tags=["Assinatura SaaS (
 DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]
 TenantDep = Annotated[TenantContext, Depends(require_tenant_context)]
 AdminTenantDep = Annotated[TenantContext, Depends(require_roles("master", "administrador"))]
+SuperAdminDep = Annotated[TenantContext, Depends(require_roles("master", "superadmin"))]
 
 
 async def _sync_host_organization(
@@ -122,6 +124,36 @@ async def _ensure_tenant_subscription(session: AsyncSession, tenant_id: int) -> 
     return dict(ins.mappings().one())
 
 
+async def _reconcile_subscription_expiration(session: AsyncSession, sub: dict) -> dict:
+    """Vence automaticamente assinaturas não-cartão de crédito após current_period_end, liberando todos os planos."""
+    status_cur = str(sub.get("status") or "").strip().lower()
+    billing_type = str(sub.get("billing_type") or "").strip().upper()
+    period_end = sub.get("current_period_end")
+    if status_cur == "ativa" and billing_type != "CREDIT_CARD" and isinstance(period_end, datetime):
+        now_utc = datetime.now(UTC)
+        period_end_utc = period_end if period_end.tzinfo else period_end.replace(tzinfo=UTC)
+        if period_end_utc < now_utc:
+            upd = await session.execute(
+                text("""
+                    UPDATE public.saas_subscriptions
+                    SET status = 'vencida', updated_at = NOW()
+                    WHERE id_subscription = :id_sub
+                    RETURNING *
+                """),
+                {"id_sub": sub["id_subscription"]},
+            )
+            await _sync_host_organization(
+                session,
+                tenant_id=int(sub["tenant_id"]),
+                status_assinatura="vencida",
+            )
+            await session.commit()
+            updated_row = upd.mappings().first()
+            if updated_row:
+                return dict(updated_row)
+    return sub
+
+
 @saas_billing_router.get(
     "/overview",
     response_model=SaasBillingOverviewOut,
@@ -130,6 +162,8 @@ async def _ensure_tenant_subscription(session: AsyncSession, tenant_id: int) -> 
 async def get_billing_overview(session: DbSessionDep, tenant: TenantDep) -> SaasBillingOverviewOut:
     await ensure_saas_billing_schema(session)
     sub = await _ensure_tenant_subscription(session, tenant.tenant_id)
+    sub = await _reconcile_subscription_expiration(session, sub)
+    sub = await _reconcile_subscription_expiration(session, sub)
 
     plans_res = await session.execute(
         text("""
@@ -289,6 +323,7 @@ async def create_saas_checkout(
 ) -> dict:
     await ensure_saas_billing_schema(session)
     sub = await _ensure_tenant_subscription(session, tenant.tenant_id)
+    sub = await _reconcile_subscription_expiration(session, sub)
 
     plan_res = await session.execute(
         text("""
@@ -381,24 +416,70 @@ async def create_saas_checkout(
     await session.execute(
         text("""
             UPDATE public.saas_subscriptions
-            SET plan_code = :plan_code,
-                status = 'ativa',
-                billing_type = :billing_type,
+            SET billing_type = :billing_type,
                 external_customer_id = COALESCE(:ext_cust, external_customer_id),
                 external_subscription_id = COALESCE(:ext_sub, external_subscription_id),
-                current_period_start = NOW(),
-                current_period_end = NOW() + INTERVAL '30 days',
                 updated_at = NOW()
             WHERE id_subscription = :id_sub
         """),
         {
-            "plan_code": plan["code"],
             "billing_type": payload.billing_type,
             "ext_cust": external_customer_id,
             "ext_sub": external_sub_id,
             "id_sub": sub["id_subscription"],
         },
     )
+
+    # Garante apenas 1 fatura pendente por tipo de plano (sem acumular duplicatas/canceladas):
+    # se já existe uma fatura pendente para este mesmo plano, atualiza e reutiliza em vez de duplicar.
+    existing_pending = (
+        await session.execute(
+            text("""
+                SELECT id_invoice, invoice_number, status, nfse_status, amount_brl, due_date, payment_url
+                FROM public.saas_invoices
+                WHERE tenant_id = :tid AND plan_code = :plan_code AND status = 'pendente'
+                ORDER BY created_at DESC
+                LIMIT 1
+            """),
+            {"tid": tenant.tenant_id, "plan_code": plan["code"]},
+        )
+    ).mappings().first()
+
+    if existing_pending:
+        upd_inv = await session.execute(
+            text("""
+                UPDATE public.saas_invoices
+                SET amount_brl = :amount,
+                    billing_type = :billing_type,
+                    payment_type_code = :payment_type_code,
+                    nfse_status = :nfse_status,
+                    due_date = :due_date,
+                    payment_url = COALESCE(:payment_url, payment_url)
+                WHERE id_invoice = :id_inv
+                RETURNING id_invoice, invoice_number, status, nfse_status, amount_brl, due_date, payment_url
+            """),
+            {
+                "id_inv": existing_pending["id_invoice"],
+                "amount": plan["price_brl"],
+                "billing_type": payload.billing_type.strip().upper(),
+                "payment_type_code": payload.payment_type_code.strip().upper(),
+                "nfse_status": "pronta_emissao" if billing_profile else "pendente_dados",
+                "due_date": due_date,
+                "payment_url": payment_url,
+            },
+        )
+        invoice = dict(upd_inv.mappings().one())
+        await session.commit()
+        return {
+            "status": "ok",
+            "mode": mode,
+            "plan_code": plan["code"],
+            "invoice": {
+                **invoice,
+                "amount_brl": float(invoice["amount_brl"]),
+                "due_date": invoice["due_date"].isoformat(),
+            },
+        }
 
     invoice_number = f"FAT-{datetime.now(UTC).strftime('%Y%m')}-{uuid.uuid4().hex[:6].upper()}"
     inv_res = await session.execute(
@@ -430,14 +511,6 @@ async def create_saas_checkout(
     )
     invoice = dict(inv_res.mappings().one())
 
-    await _sync_host_organization(
-        session,
-        tenant_id=tenant.tenant_id,
-        plan_code=plan["code"],
-        status_assinatura="ativa",
-        max_surveys=int(plan["max_active_surveys"]),
-        max_interviews=int(plan["max_interviews_month"]),
-    )
     await session.commit()
 
     return {
@@ -452,14 +525,105 @@ async def create_saas_checkout(
     }
 
 
+@saas_billing_router.put(
+    "/plans/{plan_code}/price",
+    response_model=SaasPlanOut,
+    summary="Reajusta preço e limites de um plano SaaS no PostgreSQL (restrito a master/superadmin)",
+)
+async def update_saas_plan_price(
+    plan_code: str,
+    payload: SaasPlanPriceUpdateIn,
+    session: DbSessionDep,
+    _admin: SuperAdminDep,
+) -> SaasPlanOut:
+    await ensure_saas_billing_schema(session)
+    res = await session.execute(
+        text("""
+            UPDATE public.saas_plans
+            SET price_brl = :price_brl,
+                name = COALESCE(:name, name),
+                max_active_surveys = COALESCE(:max_surveys, max_active_surveys),
+                max_interviews_month = COALESCE(:max_interviews, max_interviews_month)
+            WHERE code = :code
+            RETURNING id_plan, code, name, description, price_brl, billing_cycle,
+                      max_active_surveys, max_interviews_month, features, is_popular
+        """),
+        {
+            "code": plan_code.strip().lower(),
+            "price_brl": round(float(payload.price_brl), 2),
+            "name": payload.name.strip() if payload.name else None,
+            "max_surveys": payload.max_active_surveys,
+            "max_interviews": payload.max_interviews_month,
+        },
+    )
+    row = res.mappings().first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plano não encontrado.")
+    await session.commit()
+    return SaasPlanOut(
+        id_plan=row["id_plan"],
+        code=row["code"],
+        name=row["name"],
+        description=row["description"],
+        price_brl=float(row["price_brl"]),
+        billing_cycle=row["billing_cycle"],
+        max_active_surveys=row["max_active_surveys"],
+        max_interviews_month=row["max_interviews_month"],
+        features=list(row["features"] or []),
+        is_popular=bool(row["is_popular"]),
+    )
+
+
+@saas_billing_router.post(
+    "/cancel-subscription",
+    summary="Cancela a assinatura ativa preservando o acesso até o fim do prazo pago (current_period_end)",
+)
+async def cancel_saas_subscription(
+    session: DbSessionDep,
+    tenant: AdminTenantDep,
+) -> dict:
+    await ensure_saas_billing_schema(session)
+    sub = await _ensure_tenant_subscription(session, tenant.tenant_id)
+    upd = await session.execute(
+        text("""
+            UPDATE public.saas_subscriptions
+            SET status = 'cancelada', updated_at = NOW()
+            WHERE id_subscription = :id_sub AND tenant_id = :tid
+            RETURNING id_subscription, plan_code, status, current_period_end
+        """),
+        {"id_sub": sub["id_subscription"], "tid": tenant.tenant_id},
+    )
+    row = upd.mappings().first()
+    await session.execute(
+        text("""
+            UPDATE public.saas_invoices
+            SET status = 'cancelada'
+            WHERE tenant_id = :tid AND status = 'pendente'
+        """),
+        {"tid": tenant.tenant_id},
+    )
+    await _sync_host_organization(
+        session,
+        tenant_id=tenant.tenant_id,
+        status_assinatura="cancelada",
+    )
+    await session.commit()
+    period_end = row["current_period_end"] if row else sub.get("current_period_end")
+    return {
+        "status": "ok",
+        "subscription_status": "cancelada",
+        "valid_until": period_end.isoformat() if isinstance(period_end, datetime) else str(period_end or ""),
+    }
+
+
 @saas_billing_router.post(
     "/invoices/{id_invoice}/confirm-payment",
-    summary="Confirma pagamento de uma fatura pendente no PostgreSQL e ativa a assinatura",
+    summary="Confirma pagamento de uma fatura pendente no PostgreSQL e ativa a assinatura (restrito a master/superadmin)",
 )
 async def confirm_invoice_payment(
     id_invoice: int,
     session: DbSessionDep,
-    tenant: AdminTenantDep,
+    tenant: SuperAdminDep,
 ) -> dict:
     await ensure_saas_billing_schema(session)
     res = await session.execute(
@@ -467,7 +631,7 @@ async def confirm_invoice_payment(
             UPDATE public.saas_invoices
             SET status = 'paga', paid_at = NOW()
             WHERE id_invoice = :id_inv AND tenant_id = :tid
-            RETURNING id_invoice, invoice_number, status, paid_at
+            RETURNING id_invoice, invoice_number, plan_code, status, paid_at
         """),
         {"id_inv": id_invoice, "tid": tenant.tenant_id},
     )
@@ -475,15 +639,36 @@ async def confirm_invoice_payment(
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Fatura não encontrada.")
 
+    plan_res = await session.execute(
+        text("""
+            SELECT code, max_active_surveys, max_interviews_month
+            FROM public.saas_plans
+            WHERE code = :code
+        """),
+        {"code": row["plan_code"]},
+    )
+    plan = plan_res.mappings().first()
+
     await session.execute(
         text("""
             UPDATE public.saas_subscriptions
-            SET status = 'ativa', updated_at = NOW()
+            SET plan_code = :plan_code,
+                status = 'ativa',
+                current_period_start = NOW(),
+                current_period_end = NOW() + INTERVAL '30 days',
+                updated_at = NOW()
             WHERE tenant_id = :tid
         """),
-        {"tid": tenant.tenant_id},
+        {"plan_code": row["plan_code"], "tid": tenant.tenant_id},
     )
-    await _sync_host_organization(session, tenant_id=tenant.tenant_id, status_assinatura="ativa")
+    await _sync_host_organization(
+        session,
+        tenant_id=tenant.tenant_id,
+        plan_code=row["plan_code"],
+        status_assinatura="ativa",
+        max_surveys=int(plan["max_active_surveys"]) if plan else None,
+        max_interviews=int(plan["max_interviews_month"]) if plan else None,
+    )
     await session.commit()
     return {
         "status": "ok",
@@ -504,7 +689,12 @@ async def saas_asaas_webhook(
 ) -> dict:
     await ensure_saas_billing_schema(session)
     settings = get_settings()
-    if settings.ASAAS_WEBHOOK_TOKEN and asaas_access_token != settings.ASAAS_WEBHOOK_TOKEN:
+    if not settings.ASAAS_WEBHOOK_TOKEN:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook Asaas não configurado.",
+        )
+    if not asaas_access_token or asaas_access_token != settings.ASAAS_WEBHOOK_TOKEN:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Webhook token inválido.")
 
     body = await request.json()
@@ -528,15 +718,7 @@ async def saas_asaas_webhook(
     else:
         return {"status": "ignored", "event": event}
 
-    await session.execute(
-        text("""
-            UPDATE public.saas_subscriptions
-            SET status = :st, updated_at = NOW()
-            WHERE tenant_id = :tid
-        """),
-        {"st": new_status, "tid": org_id},
-    )
-    await session.execute(
+    inv_upd = await session.execute(
         text("""
             UPDATE public.saas_invoices
             SET status = :inv_st,
@@ -546,9 +728,53 @@ async def saas_asaas_webhook(
                 WHERE tenant_id = :tid
                 ORDER BY created_at DESC LIMIT 1
             )
+            RETURNING plan_code
         """),
         {"inv_st": inv_status, "tid": org_id},
     )
-    await _sync_host_organization(session, tenant_id=org_id, status_assinatura=new_status)
+    inv_row = inv_upd.mappings().first()
+    confirmed_plan_code = inv_row["plan_code"] if (inv_row and inv_status == "paga") else None
+
+    if confirmed_plan_code:
+        plan_res = await session.execute(
+            text("""
+                SELECT code, max_active_surveys, max_interviews_month
+                FROM public.saas_plans
+                WHERE code = :code
+            """),
+            {"code": confirmed_plan_code},
+        )
+        plan = plan_res.mappings().first()
+        await session.execute(
+            text("""
+                UPDATE public.saas_subscriptions
+                SET plan_code = :plan_code,
+                    status = :st,
+                    current_period_start = NOW(),
+                    current_period_end = NOW() + INTERVAL '30 days',
+                    updated_at = NOW()
+                WHERE tenant_id = :tid
+            """),
+            {"plan_code": confirmed_plan_code, "st": new_status, "tid": org_id},
+        )
+        await _sync_host_organization(
+            session,
+            tenant_id=org_id,
+            plan_code=confirmed_plan_code,
+            status_assinatura=new_status,
+            max_surveys=int(plan["max_active_surveys"]) if plan else None,
+            max_interviews=int(plan["max_interviews_month"]) if plan else None,
+        )
+    else:
+        await session.execute(
+            text("""
+                UPDATE public.saas_subscriptions
+                SET status = :st, updated_at = NOW()
+                WHERE tenant_id = :tid
+            """),
+            {"st": new_status, "tid": org_id},
+        )
+        await _sync_host_organization(session, tenant_id=org_id, status_assinatura=new_status)
+
     await session.commit()
     return {"status": "processed", "tenant_id": org_id, "subscription_status": new_status}

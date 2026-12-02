@@ -139,31 +139,11 @@ async def create_checkout(
             checkout_url = sub_data.get("invoiceUrl") or sub_data.get("bankSlipUrl")
             mode = "asaas"
 
-    await session.execute(
-        text("""
-            UPDATE public.sys_organizacoes
-            SET plano_assinatura = :plano,
-                status_assinatura = 'ativa',
-                limite_pesquisas_ativas = :lim_pesq,
-                limite_entrevistas_mes = :lim_ent
-            WHERE id_organizacao = :tid
-        """),
-        {
-            "plano": payload.plano_id,
-            "lim_pesq": spec["limite_pesquisas_ativas"],
-            "lim_ent": spec["limite_entrevistas_mes"],
-            "tid": tenant.tenant_id,
-        },
-    )
-    await session.commit()
-
     return {
         "status": "ok",
         "mode": mode,
         "plano_assinatura": payload.plano_id,
-        "status_assinatura": "ativa",
-        "limite_pesquisas_ativas": spec["limite_pesquisas_ativas"],
-        "limite_entrevistas_mes": spec["limite_entrevistas_mes"],
+        "status_assinatura": "pendente",
         "checkout_url": checkout_url,
     }
 
@@ -175,7 +155,12 @@ async def asaas_webhook(
     asaas_access_token: str | None = Header(default=None, alias="asaas-access-token"),
 ) -> dict:
     settings = get_settings()
-    if settings.ASAAS_WEBHOOK_TOKEN and asaas_access_token != settings.ASAAS_WEBHOOK_TOKEN:
+    if not settings.ASAAS_WEBHOOK_TOKEN:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook Asaas não configurado.",
+        )
+    if not asaas_access_token or asaas_access_token != settings.ASAAS_WEBHOOK_TOKEN:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Webhook token inválido.")
 
     body = await request.json()

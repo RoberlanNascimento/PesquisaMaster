@@ -1,6 +1,7 @@
 """Rotas de Operações de Campo: Atribuições, Transferências, Reatribuições, Sessões e Logs."""
 
 import hashlib
+import os
 from datetime import date
 from typing import Any
 
@@ -14,6 +15,7 @@ from src.modules.pesquisas.tenant_context import (
     TenantContext,
     get_current_user,
     get_tenant_context,
+    require_roles,
 )
 
 campo_operacoes_router = APIRouter(
@@ -631,7 +633,23 @@ _VALID_AUDITORIA_STATUS = {
 }
 
 
-@campo_operacoes_router.patch("/sessoes/{id_questionario_pessoa}/auditoria")
+@campo_operacoes_router.patch(
+    "/sessoes/{id_questionario_pessoa}/auditoria",
+    dependencies=[
+        Depends(
+            require_roles(
+                "admin",
+                "administrador",
+                "supervisor",
+                "coordenador",
+                "estatistico",
+                "statistician",
+                "master",
+                "superadmin",
+            )
+        )
+    ],
+)
 async def update_sessao_auditoria(
     id_questionario_pessoa: int,
     payload: AuditoriaStatusUpdateSchema,
@@ -717,6 +735,7 @@ async def update_sessao_auditoria(
 @campo_operacoes_router.get("/logs-autenticacao")
 async def list_logs_autenticacao(
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> list[dict[str, Any]]:
     result = await session.execute(
         text(
@@ -727,10 +746,12 @@ async def list_logs_autenticacao(
                    p.nome AS profissional_nome
             FROM sys_logs_autenticacao l
             LEFT JOIN campo_profissionais p ON p.id_profissional = l.id_profissional
+            WHERE l.id_organizacao = :tid
             ORDER BY l.data_evento DESC
             LIMIT 200
             """
-        )
+        ),
+        {"tid": tenant.tenant_id},
     )
     return [dict(r) for r in result.mappings().all()]
 
@@ -739,8 +760,10 @@ async def list_logs_autenticacao(
 async def get_apresentacao_dados_pesquisa(
     id_pesquisa: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
     """Retorna exclusivamente os dados reais do PostgreSQL para o relatório de apresentação de uma pesquisa."""
+    tid = tenant.tenant_id
     pergs_res = await session.execute(
         text(
             """
@@ -758,11 +781,11 @@ async def get_apresentacao_dados_pesquisa(
             JOIN form_questionarios q ON q.id_questionario = qp.id_questionario
             JOIN form_perguntas p ON p.id_pergunta = qp.id_pergunta
             LEFT JOIN pesq_cenarios_pesquisa cp ON cp.id_cenario = qp.id_cenario
-            WHERE q.id_pesquisa = :pid
+            WHERE q.id_pesquisa = :pid AND qp.id_organizacao = :tid
             ORDER BY COALESCE(qp.id_cenario, 999999) ASC, qp.ordem ASC, qp.id_questionario_pergunta ASC
             """
         ),
-        {"pid": id_pesquisa},
+        {"pid": id_pesquisa, "tid": tid},
     )
     perguntas = [dict(r) for r in pergs_res.mappings().all()]
 
@@ -788,7 +811,7 @@ async def get_apresentacao_dados_pesquisa(
             LEFT JOIN pesq_candidatos_produtos c ON c.id_candidato_produto = r.id_candidato_produto
             LEFT JOIN form_opcoes_resposta o ON o.id_opcao = r.id_opcao
             LEFT JOIN form_perguntas_itens_bateria ib ON ib.id_item_bateria = r.id_item_bateria
-            WHERE qp.id_pesquisa = :pid
+            WHERE qp.id_pesquisa = :pid AND r.id_organizacao = :tid
             GROUP BY r.id_questionario_pergunta, r.id_cenario, r.id_item_bateria, ib.descricao_item,
                      r.tipo_registro, r.valor_texto,
                      r.id_candidato_produto, c.nome_urna_comercial, c.sigla_partido_marca,
@@ -796,16 +819,17 @@ async def get_apresentacao_dados_pesquisa(
             ORDER BY r.id_questionario_pergunta ASC, r.id_cenario ASC NULLS LAST, r.id_item_bateria ASC NULLS LAST, votos DESC
             """
         ),
-        {"pid": id_pesquisa},
+        {"pid": id_pesquisa, "tid": tid},
     )
     respostas = []
+    base_url = os.getenv("PUBLIC_API_URL", "").rstrip("/")
     for row in resp_res.mappings().all():
         item = dict(row)
         raw_foto = item.pop("raw_foto_url", None)
         cid = item.get("id_candidato_produto")
         if cid and isinstance(raw_foto, str) and raw_foto.strip():
             ver = hashlib.md5(raw_foto.encode("utf-8")).hexdigest()[:8]
-            item["foto_url"] = f"http://127.0.0.1:8000/api/v1/questionarios-db/candidatos/{cid}/foto?v={ver}"
+            item["foto_url"] = f"{base_url}/api/v1/questionarios-db/candidatos/{cid}/foto?v={ver}"
         else:
             item["foto_url"] = None
         respostas.append(item)
@@ -815,11 +839,11 @@ async def get_apresentacao_dados_pesquisa(
             """
             SELECT id_relatorio, id_pesquisa, titulo_relatorio, configuracao_crosstab, criado_em
             FROM pesq_relatorios_tabulacao
-            WHERE id_pesquisa = :pid
+            WHERE id_pesquisa = :pid AND id_organizacao = :tid
             ORDER BY id_relatorio DESC
             """
         ),
-        {"pid": id_pesquisa},
+        {"pid": id_pesquisa, "tid": tid},
     )
     relatorios = [dict(r) for r in rel_res.mappings().all()]
 
@@ -837,12 +861,12 @@ async def get_apresentacao_dados_pesquisa(
             FROM pesq_pesquisas p
             JOIN pesq_amostras_dimensao d ON d.id_amostra = p.id_amostra
             LEFT JOIN pesq_amostras_cotas c ON c.id_amostra_dimensao = d.id_amostra_dimensao
-            WHERE p.id_pesquisa = :pid
+            WHERE p.id_pesquisa = :pid AND p.id_organizacao = :tid
             GROUP BY d.id_amostra_dimensao, d.nome_dimensao, d.fonte_dados, d.ordem_exibicao, c.categoria
             ORDER BY d.ordem_exibicao ASC, quantidade_meta DESC
             """
         ),
-        {"pid": id_pesquisa},
+        {"pid": id_pesquisa, "tid": tid},
     )
     dimensoes = [dict(r) for r in dim_res.mappings().all()]
 

@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
+import { API_BASE_URL } from "../../lib/apiBase";
 import { NOCTURNE_TOKENS } from "../../lib/designTokens";
 
 const { colors } = NOCTURNE_TOKENS;
-const API_BASE = "http://127.0.0.1:8000/api/v1/questionarios-db";
+const API_BASE = `${API_BASE_URL}/api/v1/questionarios-db`;
 const API_RESUMO = `${API_BASE}/resumo`;
 const API_ENTREVISTAS = `${API_BASE}/entrevistas`;
 

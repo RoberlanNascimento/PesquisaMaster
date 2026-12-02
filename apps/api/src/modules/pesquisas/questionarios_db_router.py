@@ -381,6 +381,7 @@ async def update_grupo_opcao(
     id_grupo_opcao: int,
     payload: GrupoOpcaoCreate,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
     nome = payload.nome_grupo.strip()
     if not nome:
@@ -394,12 +395,13 @@ async def update_grupo_opcao(
             UPDATE public.form_perguntas_grupos_opcoes
             SET nome_grupo = :nome_grupo,
                 tipo_escala = :tipo_escala
-            WHERE id_grupo_opcao = :id
+            WHERE id_grupo_opcao = :id AND id_organizacao = :tid
             RETURNING *
             """
         ),
         {
             "id": id_grupo_opcao,
+            "tid": tenant.tenant_id,
             "nome_grupo": nome,
             "tipo_escala": payload.tipo_escala.strip() or "nominal",
         },
@@ -418,13 +420,24 @@ async def update_grupo_opcao(
 async def delete_grupo_opcao(
     id_grupo_opcao: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> None:
     try:
-        await session.execute(
-            text("DELETE FROM public.form_perguntas_grupos_opcoes WHERE id_grupo_opcao = :id"),
-            {"id": id_grupo_opcao},
+        res = await session.execute(
+            text(
+                "DELETE FROM public.form_perguntas_grupos_opcoes WHERE id_grupo_opcao = :id AND id_organizacao = :tid RETURNING id_grupo_opcao"
+            ),
+            {"id": id_grupo_opcao, "tid": tenant.tenant_id},
         )
+        if res.scalar_one_or_none() is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Grupo de opções #{id_grupo_opcao} não encontrado.",
+            )
         await session.commit()
+    except HTTPException:
+        await session.rollback()
+        raise
     except Exception as exc:
         await session.rollback()
         raise HTTPException(
@@ -466,6 +479,7 @@ async def update_opcao_resposta(
     id_opcao: int,
     payload: OpcaoRespostaCreate,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
     rotulo = payload.rotulo.strip()
     if not rotulo:
@@ -483,12 +497,13 @@ async def update_opcao_resposta(
                 rotulo = :rotulo,
                 codigo_valor = :codigo_valor,
                 ordem_exibicao = :ordem_exibicao
-            WHERE id_opcao = :id
+            WHERE id_opcao = :id AND id_organizacao = :tid
             RETURNING *
             """
         ),
         {
             "id": id_opcao,
+            "tid": tenant.tenant_id,
             "id_grupo_opcao": payload.id_grupo_opcao,
             "rotulo": rotulo,
             "codigo_valor": codigo_valor,
@@ -509,11 +524,19 @@ async def update_opcao_resposta(
 async def delete_opcao_resposta(
     id_opcao: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> None:
-    await session.execute(
-        text("DELETE FROM public.form_opcoes_resposta WHERE id_opcao = :id"),
-        {"id": id_opcao},
+    res = await session.execute(
+        text(
+            "DELETE FROM public.form_opcoes_resposta WHERE id_opcao = :id AND id_organizacao = :tid RETURNING id_opcao"
+        ),
+        {"id": id_opcao, "tid": tenant.tenant_id},
     )
+    if res.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Opção de resposta #{id_opcao} não encontrada.",
+        )
     await session.commit()
 
 
@@ -614,10 +637,11 @@ async def _update_pergunta_impl(
     id_pergunta: int,
     payload: PerguntaUpdate,
     session: AsyncSession,
+    tenant: TenantContext,
 ) -> dict[str, Any]:
     existing_res = await session.execute(
-        text("SELECT * FROM public.form_perguntas WHERE id_pergunta = :id"),
-        {"id": id_pergunta},
+        text("SELECT * FROM public.form_perguntas WHERE id_pergunta = :id AND id_organizacao = :tid"),
+        {"id": id_pergunta, "tid": tenant.tenant_id},
     )
     existing = existing_res.mappings().first()
     if not existing:
@@ -632,10 +656,10 @@ async def _update_pergunta_impl(
             SELECT COUNT(*)::int
             FROM public.form_questionario_perguntas qp
             JOIN public.campo_questionarios_pessoas cqp ON cqp.id_questionario = qp.id_questionario
-            WHERE qp.id_pergunta = :id
+            WHERE qp.id_pergunta = :id AND qp.id_organizacao = :tid
             """
         ),
-        {"id": id_pergunta},
+        {"id": id_pergunta, "tid": tenant.tenant_id},
     )
     if (freeze_res.scalar_one() or 0) > 0:
         raise HTTPException(
@@ -673,12 +697,13 @@ async def _update_pergunta_impl(
             SET enunciado = :enunciado,
                 tipo_questao = :tipo_questao,
                 id_grupo_opcao = :id_grupo_opcao
-            WHERE id_pergunta = :id
+            WHERE id_pergunta = :id AND id_organizacao = :tid
             RETURNING *
             """
         ),
         {
             "id": id_pergunta,
+            "tid": tenant.tenant_id,
             "enunciado": enunciado,
             "tipo_questao": tipo_questao,
             "id_grupo_opcao": id_grupo_opcao,
@@ -693,8 +718,9 @@ async def update_pergunta(
     id_pergunta: int,
     payload: PerguntaUpdate,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
-    return await _update_pergunta_impl(id_pergunta, payload, session)
+    return await _update_pergunta_impl(id_pergunta, payload, session, tenant)
 
 
 @questionarios_db_router.patch("/perguntas/{id_pergunta}")
@@ -702,24 +728,38 @@ async def patch_pergunta(
     id_pergunta: int,
     payload: PerguntaUpdate,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
-    return await _update_pergunta_impl(id_pergunta, payload, session)
+    return await _update_pergunta_impl(id_pergunta, payload, session, tenant)
 
 
 @questionarios_db_router.delete("/perguntas/{id_pergunta}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_pergunta(
     id_pergunta: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> None:
+    existing = (
+        await session.execute(
+            text("SELECT 1 FROM public.form_perguntas WHERE id_pergunta = :id AND id_organizacao = :tid"),
+            {"id": id_pergunta, "tid": tenant.tenant_id},
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Pergunta não encontrada.",
+        )
+
     cnt_res = await session.execute(
         text(
             """
             SELECT COUNT(DISTINCT id_questionario)::int
             FROM public.form_questionario_perguntas
-            WHERE id_pergunta = :id
+            WHERE id_pergunta = :id AND id_organizacao = :tid
             """
         ),
-        {"id": id_pergunta},
+        {"id": id_pergunta, "tid": tenant.tenant_id},
     )
     vinculos = cnt_res.scalar_one() or 0
     if vinculos > 0:
@@ -730,8 +770,8 @@ async def delete_pergunta(
 
     try:
         await session.execute(
-            text("DELETE FROM public.form_perguntas WHERE id_pergunta = :id"),
-            {"id": id_pergunta},
+            text("DELETE FROM public.form_perguntas WHERE id_pergunta = :id AND id_organizacao = :tid"),
+            {"id": id_pergunta, "tid": tenant.tenant_id},
         )
         await session.commit()
     except IntegrityError as exc:
@@ -784,6 +824,7 @@ async def update_item_bateria(
     id_item_bateria: int,
     payload: ItemBateriaCreate,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
     descricao = (payload.descricao_item or payload.rotulo_item or "").strip()
     if not descricao:
@@ -798,12 +839,13 @@ async def update_item_bateria(
             SET id_pergunta = :id_pergunta,
                 descricao_item = :descricao_item,
                 ordem = :ordem
-            WHERE id_item_bateria = :id
+            WHERE id_item_bateria = :id AND id_organizacao = :tid
             RETURNING *, descricao_item AS rotulo_item
             """
         ),
         {
             "id": id_item_bateria,
+            "tid": tenant.tenant_id,
             "id_pergunta": payload.id_pergunta,
             "descricao_item": descricao,
             "ordem": payload.ordem,
@@ -824,10 +866,11 @@ async def patch_item_bateria(
     id_item_bateria: int,
     payload: ItemBateriaUpdate,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
     existing_res = await session.execute(
-        text("SELECT * FROM public.form_perguntas_itens_bateria WHERE id_item_bateria = :id"),
-        {"id": id_item_bateria},
+        text("SELECT * FROM public.form_perguntas_itens_bateria WHERE id_item_bateria = :id AND id_organizacao = :tid"),
+        {"id": id_item_bateria, "tid": tenant.tenant_id},
     )
     existing = existing_res.mappings().first()
     if not existing:
@@ -864,12 +907,13 @@ async def patch_item_bateria(
             SET id_pergunta = :id_pergunta,
                 descricao_item = :descricao_item,
                 ordem = :ordem
-            WHERE id_item_bateria = :id
+            WHERE id_item_bateria = :id AND id_organizacao = :tid
             RETURNING *, descricao_item AS rotulo_item
             """
         ),
         {
             "id": id_item_bateria,
+            "tid": tenant.tenant_id,
             "id_pergunta": new_id_pergunta,
             "descricao_item": new_desc,
             "ordem": new_ordem,
@@ -883,11 +927,19 @@ async def patch_item_bateria(
 async def delete_item_bateria(
     id_item_bateria: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> None:
-    await session.execute(
-        text("DELETE FROM public.form_perguntas_itens_bateria WHERE id_item_bateria = :id"),
-        {"id": id_item_bateria},
+    res = await session.execute(
+        text(
+            "DELETE FROM public.form_perguntas_itens_bateria WHERE id_item_bateria = :id AND id_organizacao = :tid RETURNING id_item_bateria"
+        ),
+        {"id": id_item_bateria, "tid": tenant.tenant_id},
     )
+    if res.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Item de bateria #{id_item_bateria} não encontrado.",
+        )
     await session.commit()
 
 
@@ -1020,15 +1072,27 @@ async def update_questionario(
 async def delete_questionario(
     id_questionario: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> None:
+    existing = (
+        await session.execute(
+            text("SELECT 1 FROM public.form_questionarios WHERE id_questionario = :id AND id_organizacao = :tid"),
+            {"id": id_questionario, "tid": tenant.tenant_id},
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Questionário #{id_questionario} não encontrado.",
+        )
     try:
         await session.execute(
-            text("DELETE FROM public.form_questionario_perguntas WHERE id_questionario = :id"),
-            {"id": id_questionario},
+            text("DELETE FROM public.form_questionario_perguntas WHERE id_questionario = :id AND id_organizacao = :tid"),
+            {"id": id_questionario, "tid": tenant.tenant_id},
         )
         await session.execute(
-            text("DELETE FROM public.form_questionarios WHERE id_questionario = :id"),
-            {"id": id_questionario},
+            text("DELETE FROM public.form_questionarios WHERE id_questionario = :id AND id_organizacao = :tid"),
+            {"id": id_questionario, "tid": tenant.tenant_id},
         )
         await session.commit()
     except Exception as exc:
@@ -1143,16 +1207,17 @@ async def update_questionario_pergunta(
     id_questionario_pergunta: int,
     payload: QuestionarioPerguntaUpdate,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
     existing_res = await session.execute(
         text(
             """
             SELECT *
             FROM public.form_questionario_perguntas
-            WHERE id_questionario_pergunta = :id
+            WHERE id_questionario_pergunta = :id AND id_organizacao = :tid
             """
         ),
-        {"id": id_questionario_pergunta},
+        {"id": id_questionario_pergunta, "tid": tenant.tenant_id},
     )
     existing = existing_res.mappings().first()
     if not existing:
@@ -1199,6 +1264,7 @@ async def update_questionario_pergunta(
                   AND id_pergunta = :id_pergunta
                   AND COALESCE(id_cenario, 0) = COALESCE(:id_cenario, 0)
                   AND id_questionario_pergunta <> :id
+                  AND id_organizacao = :tid
                 LIMIT 1
                 """
             ),
@@ -1207,6 +1273,7 @@ async def update_questionario_pergunta(
                 "id_pergunta": existing["id_pergunta"],
                 "id_cenario": new_id_cenario,
                 "id": id_questionario_pergunta,
+                "tid": tenant.tenant_id,
             },
         )
         if dup_res.scalar_one_or_none() is not None:
@@ -1224,12 +1291,13 @@ async def update_questionario_pergunta(
                     ordem = :ordem,
                     obrigatoria = :obrigatoria,
                     secao_bloco = :secao_bloco
-                WHERE id_questionario_pergunta = :id
+                WHERE id_questionario_pergunta = :id AND id_organizacao = :tid
                 RETURNING *
                 """
             ),
             {
                 "id": id_questionario_pergunta,
+                "tid": tenant.tenant_id,
                 "id_cenario": new_id_cenario,
                 "ordem": new_ordem,
                 "obrigatoria": new_obrigatoria,
@@ -1308,18 +1376,6 @@ async def create_entrevista(
     await session.execute(
         text("SELECT set_config('app.current_tenant_id', :tid, true)"),
         {"tid": str(tenant_id)},
-    )
-
-    # Garante colunas de metadados de coleta/idempotência em campo_questionarios_pessoas
-    await session.execute(
-        text(
-            """
-            ALTER TABLE public.campo_questionarios_pessoas
-                ADD COLUMN IF NOT EXISTS client_uuid VARCHAR(64),
-                ADD COLUMN IF NOT EXISTS duracao_segundos INTEGER,
-                ADD COLUMN IF NOT EXISTS precisao_gps_metros DOUBLE PRECISION
-            """
-        )
     )
 
     clean_uuid = (payload.client_uuid or "").strip()[:64] or None
@@ -1667,13 +1723,24 @@ async def update_cenario_pesquisa(
 async def delete_cenario_pesquisa(
     id_cenario: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> None:
     try:
-        await session.execute(
-            text("DELETE FROM public.pesq_cenarios_pesquisa WHERE id_cenario = :id"),
-            {"id": id_cenario},
+        res = await session.execute(
+            text(
+                "DELETE FROM public.pesq_cenarios_pesquisa WHERE id_cenario = :id AND id_organizacao = :tid RETURNING id_cenario"
+            ),
+            {"id": id_cenario, "tid": tenant.tenant_id},
         )
+        if res.scalar_one_or_none() is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Cenário #{id_cenario} não encontrado.",
+            )
         await session.commit()
+    except HTTPException:
+        await session.rollback()
+        raise
     except Exception as exc:
         await session.rollback()
         raise HTTPException(
@@ -1862,6 +1929,7 @@ def _validate_image_magic_bytes(data: bytes) -> str | None:
 async def upload_candidato_foto(
     payload: CandidatoFotoUploadPayload,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
     raw_b64 = payload.data_base64.strip()
     if "," in raw_b64 and raw_b64.startswith("data:"):
@@ -1937,19 +2005,29 @@ async def upload_candidato_foto(
             else None
         )
         if photo_col is not None:
+            has_org = "id_organizacao" in existing_cols
+            where_sql = "id_candidato_produto = :id AND id_organizacao = :tid" if has_org else "id_candidato_produto = :id"
+            q_params: dict[str, Any] = {"id": id_candidato_produto, "tid": tenant.tenant_id}
+
             old_res = await session.execute(
                 text(
-                    f"SELECT {photo_col} FROM public.pesq_candidatos_produtos WHERE id_candidato_produto = :id"
+                    f"SELECT {photo_col} FROM public.pesq_candidatos_produtos WHERE {where_sql}"
                 ),
-                {"id": id_candidato_produto},
+                q_params,
             )
-            old_url = old_res.scalar_one_or_none()
+            old_row = old_res.first()
+            if old_row is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Candidato/produto #{id_candidato_produto} não encontrado.",
+                )
+            old_url = old_row[0]
 
             await session.execute(
                 text(
-                    f"UPDATE public.pesq_candidatos_produtos SET {photo_col} = :foto_url WHERE id_candidato_produto = :id"
+                    f"UPDATE public.pesq_candidatos_produtos SET {photo_col} = :foto_url WHERE {where_sql}"
                 ),
-                {"foto_url": foto_url, "id": id_candidato_produto},
+                {"foto_url": foto_url, **q_params},
             )
             await session.commit()
 
@@ -1970,6 +2048,7 @@ async def update_candidato_produto(
     id_candidato_produto: int,
     payload: CandidatoProdutoCreate,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> dict[str, Any]:
     nome_urna = payload.nome_urna_comercial.strip()
     if not nome_urna:
@@ -1989,6 +2068,7 @@ async def update_candidato_produto(
         )
     )
     existing_cols = {r[0] for r in cols_res.fetchall()}
+    has_org = "id_organizacao" in existing_cols
     photo_col = (
         "foto_url"
         if "foto_url" in existing_cols
@@ -2010,6 +2090,7 @@ async def update_candidato_produto(
     ]
     params: dict[str, Any] = {
         "id": id_candidato_produto,
+        "tid": tenant.tenant_id,
         "nome_urna_comercial": nome_urna,
         "nome_completo_razao": (payload.nome_completo_razao or nome_urna).strip(),
         "numero_partido": payload.numero_partido,
@@ -2027,12 +2108,13 @@ async def update_candidato_produto(
             set_clauses.append(f"{photo_col} = :foto_url")
             params["foto_url"] = incoming_foto
 
+    where_sql = "id_candidato_produto = :id AND id_organizacao = :tid" if has_org else "id_candidato_produto = :id"
     res = await session.execute(
         text(
             f"""
             UPDATE public.pesq_candidatos_produtos
             SET {", ".join(set_clauses)}
-            WHERE id_candidato_produto = :id
+            WHERE {where_sql}
             RETURNING *
             """
         ),
@@ -2052,13 +2134,24 @@ async def update_candidato_produto(
 async def delete_candidato_produto(
     id_candidato_produto: int,
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> None:
     try:
-        await session.execute(
-            text("DELETE FROM public.pesq_candidatos_produtos WHERE id_candidato_produto = :id"),
-            {"id": id_candidato_produto},
+        res = await session.execute(
+            text(
+                "DELETE FROM public.pesq_candidatos_produtos WHERE id_candidato_produto = :id AND id_organizacao = :tid RETURNING id_candidato_produto"
+            ),
+            {"id": id_candidato_produto, "tid": tenant.tenant_id},
         )
+        if res.scalar_one_or_none() is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Candidato/produto #{id_candidato_produto} não encontrado.",
+            )
         await session.commit()
+    except HTTPException:
+        await session.rollback()
+        raise
     except Exception as exc:
         await session.rollback()
         raise HTTPException(
@@ -2071,6 +2164,7 @@ async def delete_candidato_produto(
 async def list_cenario_candidatos(
     id_cenario: int | None = Query(default=None),
     session: AsyncSession = Depends(get_db_session),
+    tenant: TenantContext = Depends(get_tenant_context),
 ) -> list[dict[str, Any]]:
     if id_cenario is not None:
         res = await session.execute(
@@ -2079,11 +2173,11 @@ async def list_cenario_candidatos(
                 SELECT cc.*, cp.nome_urna_comercial, cp.sigla_partido_marca, cp.cargo_categoria
                 FROM public.pesq_cenario_candidatos cc
                 LEFT JOIN public.pesq_candidatos_produtos cp ON cp.id_candidato_produto = cc.id_candidato_produto
-                WHERE cc.id_cenario = :id_cenario
+                WHERE cc.id_cenario = :id_cenario AND cc.id_organizacao = :tid
                 ORDER BY cc.ordem_apresentacao ASC
                 """
             ),
-            {"id_cenario": id_cenario},
+            {"id_cenario": id_cenario, "tid": tenant.tenant_id},
         )
     else:
         res = await session.execute(
@@ -2092,9 +2186,11 @@ async def list_cenario_candidatos(
                 SELECT cc.*, cp.nome_urna_comercial, cp.sigla_partido_marca, cp.cargo_categoria
                 FROM public.pesq_cenario_candidatos cc
                 LEFT JOIN public.pesq_candidatos_produtos cp ON cp.id_candidato_produto = cc.id_candidato_produto
+                WHERE cc.id_organizacao = :tid
                 ORDER BY cc.id_cenario ASC, cc.ordem_apresentacao ASC
                 """
-            )
+            ),
+            {"tid": tenant.tenant_id},
         )
     return [dict(r) for r in res.mappings().all()]
 
@@ -2208,19 +2304,27 @@ async def delete_cenario_candidato(
             detail="Congelamento estrutural: não é possível remover candidato de cenário vinculado a pesquisa com entrevistas coletadas.",
         )
 
-    await session.execute(
+    res = await session.execute(
         text(
             """
             DELETE FROM public.pesq_cenario_candidatos
             WHERE id_cenario = :id_cenario
               AND id_candidato_produto = :id_candidato_produto
+              AND id_organizacao = :tid
+            RETURNING id_cenario
             """
         ),
         {
             "id_cenario": id_cenario,
             "id_candidato_produto": id_candidato_produto,
+            "tid": tenant.tenant_id,
         },
     )
+    if res.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Vínculo cenário-candidato não encontrado.",
+        )
     await session.commit()
 
 

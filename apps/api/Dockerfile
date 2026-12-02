@@ -34,7 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /opt/venv /opt/venv
 COPY src ./src
 COPY alembic.ini ./alembic.ini
-COPY alembic ./alembic
+COPY migrations ./migrations
 
 RUN chown -R appuser:appuser /app
 USER appuser

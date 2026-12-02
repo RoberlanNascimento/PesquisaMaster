@@ -17,6 +17,7 @@ from src.modules.pesquisas.tenant_context import (
     TenantContext,
     get_current_user,
     get_tenant_context,
+    require_roles,
 )
 from src.services.gcs import get_gcs_service
 
@@ -36,7 +37,8 @@ def _format_user_foto_url(id_usuario: int, raw_url: str | None) -> str | None:
     if not cleaned:
         return None
     ver = hashlib.md5(cleaned.encode("utf-8")).hexdigest()[:8]
-    return f"http://127.0.0.1:8000/api/v1/pesquisas-tabelas/usuarios/{id_usuario}/foto/view?v={ver}"
+    base_url = os.getenv("PUBLIC_API_URL", "").rstrip("/")
+    return f"{base_url}/api/v1/pesquisas-tabelas/usuarios/{id_usuario}/foto/view?v={ver}"
 
 
 class UsuarioCreateIn(BaseModel):
@@ -398,7 +400,12 @@ async def toggle_usuario_status(
     return dict(row._mapping) if row else {}
 
 
-@usuarios_router.delete("/{id_usuario}", status_code=status.HTTP_204_NO_CONTENT, dependencies=_AUTH_DEPS, summary="Exclui usuário da organização")
+@usuarios_router.delete(
+    "/{id_usuario}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_roles("admin", "administrador", "master", "superadmin"))],
+    summary="Exclui usuário da organização",
+)
 async def delete_usuario(
     id_usuario: int,
     session: DbSessionDep,
@@ -487,7 +494,11 @@ async def get_rbac_matrix(session: DbSessionDep) -> dict:
     }
 
 
-@usuarios_router.put("/rbac/{codigo_papel}/permissoes", dependencies=_AUTH_DEPS, summary="Atualiza permissões de um papel RBAC")
+@usuarios_router.put(
+    "/rbac/{codigo_papel}/permissoes",
+    dependencies=[Depends(require_roles("master", "superadmin"))],
+    summary="Atualiza permissões de um papel RBAC",
+)
 async def update_papel_permissoes(
     codigo_papel: str,
     payload: PapelPermissoesUpdateIn,
