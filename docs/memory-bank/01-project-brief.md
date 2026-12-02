@@ -59,6 +59,7 @@ As tabelas físicas do banco PostgreSQL `pesquisas` são padronizadas em **5 gru
 - **`form_*` (Formulários, Perguntas, Escalas & Baterias):** `form_questionarios`, `form_perguntas`, `form_questionario_perguntas`, `form_perguntas_grupos_opcoes`, `form_opcoes_resposta`, `form_perguntas_itens_bateria`.
 - **`pesq_*` (Pesquisas, Amostras, Cotas, Cenários & Tabulação):** `pesq_pesquisas`, `pesq_amostras`, `pesq_amostras_dimensao`, `pesq_amostras_cotas`, `pesq_cenarios_pesquisa`, `pesq_candidatos_produtos`, `pesq_cenario_candidatos`, `pesq_relatorios_tabulacao`.
 - **`campo_*` (Equipe de Campo, Atribuições & Coleta):** `campo_profissionais`, `campo_atribuicao_pesquisadores`, `campo_transferencias_atribuicao`, `campo_historico_reatribuicao_questionarios`, `campo_pessoas`, `campo_questionarios_pessoas`, `campo_respostas`.
+- **`saas_*` (Módulo Portável de Assinatura, Pagamentos & NFS-e — Auto-Bootstrap):** `saas_plans`, `saas_subscriptions`, `saas_invoices`, `saas_payment_types`, `saas_payment_methods`, `saas_billing_profiles`.
 
 ## 4. Requisitos Não-Funcionais Inegociáveis
 - **Precisão Numérica:** Proibido usar ponto flutuante binário (`float`) para cálculos estatísticos, pesos amostrais, percentuais de cotas ou valores financeiros — uso obrigatório de `NUMERIC(19, 4)` no PostgreSQL e `Decimal` no Python.

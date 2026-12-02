@@ -79,8 +79,9 @@ const labelStyle: React.CSSProperties = {
 };
 
 export function LoginFeature(): React.JSX.Element {
-  const [email, setEmail] = useState<string>("iwcosta@gmail.com");
-  const [password, setPassword] = useState<string>("123456");
+  const isDevMode = Boolean((import.meta as { env?: { DEV?: boolean } }).env?.DEV);
+  const [email, setEmail] = useState<string>(isDevMode ? "iwcosta@gmail.com" : "");
+  const [password, setPassword] = useState<string>(isDevMode ? "123456" : "");
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
 
@@ -263,22 +264,24 @@ export function LoginFeature(): React.JSX.Element {
                 Identifique-se para garantir o isolamento multi-tenant dos seus dados.
               </p>
             </div>
-            <span
-              style={{
-                flexShrink: 0,
-                fontSize: "10px",
-                fontWeight: 700,
-                letterSpacing: "0.4px",
-                textTransform: "uppercase",
-                padding: "4px 8px",
-                borderRadius: "9999px",
-                backgroundColor: "rgba(168, 199, 250, 0.12)",
-                border: `1px solid ${colors.primary}`,
-                color: colors.primary,
-              }}
-            >
-              DEV
-            </span>
+            {isDevMode && (
+              <span
+                style={{
+                  flexShrink: 0,
+                  fontSize: "10px",
+                  fontWeight: 700,
+                  letterSpacing: "0.4px",
+                  textTransform: "uppercase",
+                  padding: "4px 8px",
+                  borderRadius: "9999px",
+                  backgroundColor: "rgba(168, 199, 250, 0.12)",
+                  border: `1px solid ${colors.primary}`,
+                  color: colors.primary,
+                }}
+              >
+                DEV
+              </span>
+            )}
           </div>
 
           {errorMsg && (
@@ -396,80 +399,82 @@ export function LoginFeature(): React.JSX.Element {
             </button>
           </form>
 
-          <div
-            style={{
-              marginTop: "22px",
-              paddingTop: "18px",
-              borderTop: `1px solid ${colors.borderSubtle}`,
-            }}
-          >
+          {isDevMode && (
             <div
               style={{
-                fontSize: "11px",
-                fontWeight: 700,
-                textTransform: "uppercase",
-                letterSpacing: "0.4px",
-                color: colors.textMuted,
-                marginBottom: "10px",
+                marginTop: "22px",
+                paddingTop: "18px",
+                borderTop: `1px solid ${colors.borderSubtle}`,
               }}
             >
-              Credenciais Rápidas de Desenvolvimento (Isolamento Multi-Tenant)
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-              {DEV_CREDENTIAL_PRESETS.map((preset) => {
-                const isSelected = normalizedEmail === preset.email.toLowerCase();
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    data-testid={preset.testId}
-                    disabled={isLoading}
-                    onClick={() => handleQuickFill(preset)}
-                    style={{
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "flex-start",
-                      gap: "3px",
-                      padding: "10px 12px",
-                      borderRadius: rounded.DEFAULT,
-                      backgroundColor: isSelected
-                        ? "rgba(168, 199, 250, 0.12)"
-                        : colors.surfaceContainerLow,
-                      border: `1px solid ${isSelected ? colors.primary : colors.borderSubtle}`,
-                      color: colors.textPrimary,
-                      textAlign: "left",
-                      cursor: isLoading ? "not-allowed" : "pointer",
-                      transition: "border-color 0.15s ease, background-color 0.15s ease",
-                    }}
-                  >
-                    <span
+              <div
+                style={{
+                  fontSize: "11px",
+                  fontWeight: 700,
+                  textTransform: "uppercase",
+                  letterSpacing: "0.4px",
+                  color: colors.textMuted,
+                  marginBottom: "10px",
+                }}
+              >
+                Credenciais Rápidas de Desenvolvimento (Isolamento Multi-Tenant)
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                {DEV_CREDENTIAL_PRESETS.map((preset) => {
+                  const isSelected = normalizedEmail === preset.email.toLowerCase();
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      data-testid={preset.testId}
+                      disabled={isLoading}
+                      onClick={() => handleQuickFill(preset)}
                       style={{
-                        fontSize: "10px",
-                        fontWeight: 700,
-                        color: isSelected ? colors.primary : colors.warningPastel,
-                        textTransform: "uppercase",
-                        letterSpacing: "0.3px",
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "flex-start",
+                        gap: "3px",
+                        padding: "10px 12px",
+                        borderRadius: rounded.DEFAULT,
+                        backgroundColor: isSelected
+                          ? "rgba(168, 199, 250, 0.12)"
+                          : colors.surfaceContainerLow,
+                        border: `1px solid ${isSelected ? colors.primary : colors.borderSubtle}`,
+                        color: colors.textPrimary,
+                        textAlign: "left",
+                        cursor: isLoading ? "not-allowed" : "pointer",
+                        transition: "border-color 0.15s ease, background-color 0.15s ease",
                       }}
                     >
-                      {preset.tenantBadge}
-                    </span>
-                    <span style={{ fontSize: "12.5px", fontWeight: 700, color: colors.textPrimary }}>
-                      {preset.tenantLabel}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: "10.5px",
-                        color: colors.textMuted,
-                        wordBreak: "break-all",
-                      }}
-                    >
-                      {preset.email}
-                    </span>
-                  </button>
-                );
-              })}
+                      <span
+                        style={{
+                          fontSize: "10px",
+                          fontWeight: 700,
+                          color: isSelected ? colors.primary : colors.warningPastel,
+                          textTransform: "uppercase",
+                          letterSpacing: "0.3px",
+                        }}
+                      >
+                        {preset.tenantBadge}
+                      </span>
+                      <span style={{ fontSize: "12.5px", fontWeight: 700, color: colors.textPrimary }}>
+                        {preset.tenantLabel}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: "10.5px",
+                          color: colors.textMuted,
+                          wordBreak: "break-all",
+                        }}
+                      >
+                        {preset.email}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         <div style={{ textAlign: "center", fontSize: "11px", color: colors.textMuted, lineHeight: "1.5" }}>

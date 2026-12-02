@@ -15,6 +15,8 @@ from src.core.middleware import CorrelationIdMiddleware
 from src.modules.pesquisas.amostragem_router import amostragem_router
 from src.modules.pesquisas.auth_router import auth_router as db_auth_router
 from src.modules.pesquisas.bairros_router import bairros_router
+from src.modules.pesquisas.billing_router import billing_router
+from src.modules.saas_billing import saas_billing_router
 from src.modules.pesquisas.campo_operacoes_router import campo_operacoes_router
 from src.modules.pesquisas.estados_router import estados_router
 from src.modules.pesquisas.integracoes_router import integracao_router
@@ -91,6 +93,8 @@ def create_app() -> FastAPI:
     app.include_router(bairros_router, prefix=settings.api_v1_prefix)
     app.include_router(usuarios_router, prefix=settings.api_v1_prefix)
     app.include_router(organizacoes_router, prefix=settings.api_v1_prefix)
+    app.include_router(billing_router, prefix=settings.api_v1_prefix)
+    app.include_router(saas_billing_router, prefix=settings.api_v1_prefix)
     app.include_router(profissionais_router, prefix=settings.api_v1_prefix)
     app.include_router(db_auth_router, prefix=settings.api_v1_prefix)
     app.include_router(db_auth_router)

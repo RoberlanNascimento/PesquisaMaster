@@ -1,7 +1,9 @@
 """Rotas de Autenticação JWT + Cookie HttpOnly via fn_autenticar_usuario (PostgreSQL)."""
 
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+import time
 from typing import Annotated
 
 import jwt
@@ -15,6 +17,32 @@ from src.core.database import get_db_session
 
 auth_router = APIRouter(prefix="/auth", tags=["Autenticação & Sessão"])
 DbSessionDep = Annotated[AsyncSession, Depends(get_db_session)]
+
+_LOGIN_RATE_WINDOW_SECONDS = 300
+_LOGIN_MAX_ATTEMPTS = 10
+_login_attempts: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _check_login_rate_limit(key: str) -> None:
+    now = time.monotonic()
+    bucket = _login_attempts[key]
+    while bucket and (now - bucket[0]) > _LOGIN_RATE_WINDOW_SECONDS:
+        bucket.popleft()
+    if len(bucket) >= _LOGIN_MAX_ATTEMPTS:
+        retry_after = max(1, int(_LOGIN_RATE_WINDOW_SECONDS - (now - bucket[0])))
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Muitas tentativas de login. Aguarde alguns minutos e tente novamente.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def _record_login_failure(key: str) -> None:
+    _login_attempts[key].append(time.monotonic())
+
+
+def _clear_login_failures(key: str) -> None:
+    _login_attempts.pop(key, None)
 
 
 class LoginRequest(BaseModel):
@@ -108,6 +136,9 @@ async def login(
 ) -> dict:
     client_ip = request.client.host if request.client else "127.0.0.1"
     user_agent = request.headers.get("user-agent", "PesquisaMaster-Web")
+    normalized_email = payload.email.strip().lower()
+    rate_key = f"{client_ip}:{normalized_email}"
+    _check_login_rate_limit(rate_key)
 
     res = await session.execute(
         text("""
@@ -117,7 +148,7 @@ async def login(
             FROM fn_autenticar_usuario(:email, :senha, :ip, :ua)
         """),
         {
-            "email": payload.email.strip().lower(),
+            "email": normalized_email,
             "senha": payload.senha,
             "ip": client_ip,
             "ua": user_agent,
@@ -125,6 +156,7 @@ async def login(
     )
     row = res.fetchone()
     if not row:
+        _record_login_failure(rate_key)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Falha ao consultar serviço de autenticação.",
@@ -132,6 +164,7 @@ async def login(
 
     auth_data = dict(row._mapping)
     if not auth_data.get("autenticado"):
+        _record_login_failure(rate_key)
         await session.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -149,6 +182,26 @@ async def login(
             detail="Acesso revogado pelo administrador. Aguarde nova autorização.",
         )
 
+    org_res = await session.execute(
+        text("""
+            SELECT status_assinatura, ativo
+            FROM public.sys_organizacoes
+            WHERE id_organizacao = :id_org
+        """),
+        {"id_org": auth_data["id_organizacao"]},
+    )
+    org_row = org_res.mappings().first()
+    if org_row and (
+        not bool(org_row["ativo"])
+        or str(org_row["status_assinatura"] or "").strip().lower() == "suspensa"
+    ):
+        await session.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Assinatura da organização suspensa. Regularize o pagamento para restabelecer o acesso.",
+        )
+
+    _clear_login_failures(rate_key)
     await session.commit()
 
     claims = {
@@ -256,7 +309,8 @@ async def refresh_access_token(
     res = await session.execute(
         text("""
             SELECT u.id_usuario, u.id_organizacao, u.nome, u.email, u.cargo, u.ativo, u.revogado,
-                   o.nome_fantasia AS nome_organizacao, o.plano_assinatura
+                   o.nome_fantasia AS nome_organizacao, o.plano_assinatura,
+                   o.status_assinatura, o.ativo AS org_ativa
             FROM public.sys_usuarios u
             LEFT JOIN public.sys_organizacoes o ON o.id_organizacao = u.id_organizacao
             WHERE u.id_usuario = :id_u
@@ -268,6 +322,11 @@ async def refresh_access_token(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Usuário inativo ou revogado.",
+        )
+    if not bool(row["org_ativa"]) or str(row["status_assinatura"] or "").strip().lower() == "suspensa":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Assinatura da organização suspensa. Regularize o pagamento para restabelecer o acesso.",
         )
 
     new_claims = {

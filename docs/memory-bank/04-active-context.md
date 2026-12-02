@@ -80,6 +80,23 @@
     - `campo_questionarios_pessoas`: `/homologacao-campo` (`FieldHomologationFeature.tsx`)
     - `campo_respostas`: `/auditoria/respostas` (`AnswersFeature.tsx`)
 
+- **Prontidão Comercial SaaS (Segurança, Faturamento Asaas, PWA Offline, UX & Docker):**
+  - **Segurança & Autenticação (`apps/api/src/modules/pesquisas/auth_router.py`, `tenant_context.py`, `apps/web/src/lib/authFetchInterceptor.ts`):**
+    - Rate limiting em janela deslizante no `POST /auth/login` (`10` falhas por `IP + e-mail` em `5 min` $\rightarrow$ `429 Too Many Requests` + `Retry-After`).
+    - Bloqueio automático de login e refresh (`403 Forbidden`) quando `sys_organizacoes.status_assinatura = 'suspensa'` ou `ativo = false`.
+    - Auto-refresh silencioso via `POST /auth/refresh` (cookie HttpOnly `pm_refresh_token` com `Secure` em `ENV=production`) + `VITE_API_URL` centralizado em `apps/web/src/lib/apiConfig.ts`.
+    - Botões e badge de **Credenciais Rápidas de Desenvolvimento** em `LoginFeature.tsx` exibidos exclusivamente quando `import.meta.env.DEV` é `true` (ocultados automaticamente em build de produção).
+  - **Módulo Portável de Assinatura SaaS, Pagamentos & NFS-e (`apps/api/src/modules/saas_billing/`, `apps/web/src/modules/saas-billing/`):**
+    - Projetado como módulo independente e plug-and-play para qualquer aplicação FastAPI + React + PostgreSQL, 100% persistido no banco de dados (zero dados mockados).
+    - **Auto-Bootstrap de Banco (`schema_bootstrap.py`):** ao ser conectado a qualquer banco sem as tabelas necessárias, `ensure_saas_billing_schema()` cria automaticamente e de forma idempotente as 6 tabelas (`saas_plans`, `saas_subscriptions`, `saas_invoices`, `saas_payment_types`, `saas_payment_methods`, `saas_billing_profiles`) e realiza o seed inicial de planos (`starter`, `pro`, `enterprise`), tipos de pagamento (`RECORRENTE_MENSAL`, `RECORRENTE_ANUAL`, `AVISTA`, `PARCELADO`) e formas de pagamento (`PIX`, `BOLETO`, `CREDIT_CARD`, `TRANSFERENCIA`).
+    - **Conformidade Fiscal (NFS-e):** `PUT /api/v1/saas-billing/billing-profile` persiste os dados fiscais obrigatórios do tomador (`PF`/`PJ`, CPF/CNPJ validado, razão social, inscrição municipal, e-mail NFS-e, CEP e endereço completo); `POST /api/v1/saas-billing/checkout` bloqueia com `422` se a forma de pagamento exigir NFS-e (ex.: Pix) e o perfil fiscal não estiver preenchido.
+    - **Endpoints & UI:** `GET /api/v1/saas-billing/overview`, `PUT /api/v1/saas-billing/billing-profile`, `POST /api/v1/saas-billing/checkout`, `POST /api/v1/saas-billing/invoices/{id}/confirm-payment` e `POST /api/v1/saas-billing/webhook/asaas`, consumidos pelo componente portável `<SaasBillingWidget />` (integrado em `ClientSubscriptionSubscreen.tsx`).
+    - **Variáveis de ambiente:** `ASAAS_API_KEY`, `ASAAS_API_URL` e `ASAAS_WEBHOOK_TOKEN` em `apps/api/src/core/config.py`; enforce de `limite_pesquisas_ativas` em `POST /api/v1/pesquisas` (`403`) e anonimização LGPD em `POST /api/v1/pesquisas-tabelas/organizacoes/lgpd/anonimizar`.
+  - **Coleta Offline-First PWA (`apps/web/public/manifest.webmanifest`, `sw.js`, `offlineQueueDb.ts`, `ResearcherPwaFeature.tsx`):**
+    - Service Worker + fila real em `IndexedDB` (`pesquisamaster_offline`) com `client_uuid` (idempotência no `POST /entrevistas`) e `duracao_segundos`.
+  - **UX Corporativa & Infraestrutura Docker (`GlobalConfirmModal.tsx`, `apps/api/Dockerfile`, `apps/web/Dockerfile`, `docker-compose.yml`):**
+    - Serviço global de confirmação (`confirmAction`) em todos os botões de Salvar/Excluir; alertas/toasts padronizados com auto-dismiss de `3000ms` em todas as telas; stack completa (`db`, `redis`, `api`, `web`) pronta para `docker compose up --build`.
+
 ## 3. Próximos Passos Imediatos
-- Todas as 34 tabelas do banco de dados e os 6 Pilares de Domínio (`01-project-brief.md`) possuem telas dedicadas, rotas no roteador do cliente, endpoints backend assíncronos e itens nos menus de navegação (`PRIMARY_NAV_ITEMS` e `SidebarSettingsDropdown.tsx`).
-- Suite de testes completa com 23 testes passando no Vitest, 28 testes passando no Pytest, 0 violações de linha (todos os arquivos $\le 250$ linhas) e sincronização OpenAPI 3.1.
+- **Go-Live em Servidor de Produção:** configurar domínio + HTTPS (Caddy/Traefik/Cloudflare), preencher `ASAAS_API_KEY` / `ASAAS_WEBHOOK_TOKEN` e segredos de produção no `.env`, ativar backup automático diário do PostgreSQL no GCS, implementar fluxo *"Esqueci minha senha"* (SMTP/Resend) e registro de aceite de Termos/LGPD no primeiro acesso.
+- Todas as 36 tabelas físicas do banco de dados (`sys_*`, `geo_*`, `form_*`, `pesq_*`, `campo_*`) e os 6 Pilares de Domínio (`01-project-brief.md`) possuem telas dedicadas, rotas no roteador do cliente, endpoints backend assíncronos e itens nos menus de navegação (`PRIMARY_NAV_ITEMS` e `SidebarSettingsDropdown.tsx`).

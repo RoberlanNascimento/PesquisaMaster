@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     google_application_credentials: str | None = None
     gcs_signed_url_expiration_minutes: int = 60
 
+    # Asaas SaaS Billing Gateway
+    ASAAS_API_KEY: str | None = None
+    ASAAS_API_URL: str = "https://sandbox.asaas.com/api/v3"
+    ASAAS_WEBHOOK_TOKEN: str | None = None
+
 
 @lru_cache
 def get_settings() -> Settings:
