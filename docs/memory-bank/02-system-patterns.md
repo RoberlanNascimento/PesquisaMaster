@@ -45,9 +45,11 @@ Estes invariantes são obrigatórios em qualquer nova rota, tela ou refatoraçã
    - Após a 1ª entrevista coletada ou lacre (`is_bloqueada = true`), alterações estruturais destrutivas no formulário/pesquisa devem ser bloqueadas (`409 Conflict`).
    - Novas entrevistas entram sempre com `status_auditoria = 'pendente'`, exigem `client_uuid` (idempotência) e **nunca** executam DDL (`ALTER TABLE`) em rotas quentes de coleta.
    - Reprovação/expurgo na homologação deve ajustar `quantidade_coletada` nas cotas correspondentes.
-4. **Faturamento SaaS (Billing & Webhooks):**
-   - `POST /checkout` cria fatura `pendente` e **nunca** ativa/faz upgrade do plano antes da confirmação de pagamento.
-   - Webhooks externos (`POST .../webhook/asaas`) devem validar obrigatoriamente `ASAAS_WEBHOOK_TOKEN` (rejeitando `503` se não configurado ou `401` se inválido).
+4. **Faturamento SaaS (Billing, Ciclo de Vida, Webhooks & Console Master):**
+   - **Plano único e não cumulativo:** `saas_subscriptions` impõe `tenant_id UNIQUE`; `POST /checkout` reutiliza/atualiza eventual fatura `pendente` do mesmo `(tenant_id, plan_code)` (no máximo 1 fatura pendente por plano) e **nunca** ativa/troca o plano antes da confirmação de pagamento.
+   - **Cancelamento e Vencimento:** `POST /cancel-subscription` marca `status = 'cancelada'` preservando `current_period_end` (acesso mantido até o fim do prazo pago); assinaturas não-`CREDIT_CARD` vencem automaticamente após `current_period_end` (`status = 'vencida'`).
+   - **Trava de Criação de Pesquisas:** `POST /api/v1/pesquisas` bloqueia com `403 Forbidden` quando o tenant não possui assinatura ou está com plano vencido/suspenso/inativo (ou cancelado com prazo pago expirado).
+   - **Webhooks e Console Master:** `POST .../webhook/asaas` exige `ASAAS_WEBHOOK_TOKEN` (`503`/`401`); o backend expõe o Console Master interativo em `/admin` e `/admin/saas-billing` (`admin_router.py`, restrito a `master`/`superadmin`) para reajuste de preços (`PUT /plans/{code}/price`), gestão global de assinaturas/faturas e bloqueio/desbloqueio de usuários (`PATCH /admin/users/{id}/access` com revogação imediata de refresh tokens).
 5. **Origem 100% Banco de Dados & URLs de Ambiente:**
    - Relatórios e painéis comerciais devem consumir estritamente dados do PostgreSQL (sem dados mockados expostos no menu comercial) e unificar ponderação Raking (`peso_amostral`) entre Tabulação TSE, Dashboard e Relatório do Cliente.
    - Proibido hardcode de `http://127.0.0.1:8000` em código de produção: usar `API_BASE_URL` (`apps/web/src/lib/apiBase.ts`) no frontend e `PUBLIC_API_URL` no backend.

@@ -101,7 +101,10 @@
 - **Bloqueadores P0 Sanados (02/12):**
   - Removida escalação Master por e-mail (`tenant_context.py`); RBAC estrito em `/rbac/*`, `/confirm-payment`, `/bloqueio`, `/auditoria` e `DELETE /usuarios/*`.
   - Isolamento multi-tenant (`id_organizacao = :tid`) fechado em `campo_operacoes_router.py` (`/logs-autenticacao`, `/apresentacao-dados`), `questionarios_db_router.py` (17 rotas de escrita/exclusão) e `amostragem_router.py`; DDL removido da rota quente `POST /entrevistas`.
-  - Billing blindado: `POST /checkout` mantém fatura `pendente`, `confirm-payment` restrito a `master`/`superadmin`, webhook Asaas exige `ASAAS_WEBHOOK_TOKEN` (`503`/`401`).
+  - **Billing, Ciclo de Vida & Console Master (`/admin`):**
+    - `POST /checkout` mantém fatura `pendente` (reutilizando fatura pendente do mesmo plano, sem duplicatas), `confirm-payment` restrito a `master`/`superadmin`, webhook Asaas exige `ASAAS_WEBHOOK_TOKEN` (`503`/`401`).
+    - Cancelamento (`POST /cancel-subscription`) preserva acesso até `current_period_end`; vencimento automático para modalidades não-cartão (`_reconcile_subscription_expiration`); `POST /api/v1/pesquisas` bloqueia criação (`403`) sem assinatura válida ou vencida.
+    - Console Master interativo servido diretamente pelo backend em `/admin` e `/admin/saas-billing` (`apps/api/src/modules/saas_billing/admin_router.py`) para reajuste de preços (`PUT /plans/{code}/price`), status global de assinaturas, confirmação de faturas e bloqueio/desbloqueio de usuários (`PATCH /admin/users/{id}/access`).
   - Infra & Frontend: `apps/api/Dockerfile` corrigido (`migrations/`), `CORS_ORIGINS` + trava de segredos default em `production` + `/docs` desabilitado em prod; URLs `127.0.0.1:8000` em `<img>` migradas para `API_BASE_URL` (`apiBase.ts`).
 - **Backlog P1/P2 para Escala Comercial Completa:**
   1. **Higiene de Repositório & Go-Live:** remover `.env` e `backup_db/*.sql/.backup` do rastreamento Git, configurar HTTPS + segredos reais e backup automático diário do PostgreSQL (PITR/GCS).
